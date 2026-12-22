@@ -1,10 +1,10 @@
 {
   "name": "codex-history",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "private": true,
   "license": "UNLICENSED",
   "author": "Łukasz Kucharski",
-  "description": "Back up local Codex conversations as JSON and readable Markdown.",
+  "description": "Back up active Codex conversations in SQLite and browse linked Markdown offline.",
   "type": "module",
   "bin": {
     "codex-history": "cli.js"
@@ -24,7 +24,6 @@
   },
   "dependencies": {
     "env-paths": "^4.0.0",
-    "proper-lockfile": "^4.1.2",
     "yaml": "^2.9.1"
   }
 }

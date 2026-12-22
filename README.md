@@ -1,41 +1,49 @@
 # Codex History
 
-Back up local Codex conversations as JSON Lines and browse the dialogue in Markdown. With Node.js 22.18 or later, npm and the local package archive, check the available commands first.
+Keep an incremental SQLite backup of active local Codex conversations. Open `exports/toc.md` to browse the latest conversations first, follow links between them and inspect successful tool calls.
+
+With Node.js 22.18 or later, npm and the local package archive, check the available commands.
 
 ```sh
-npx -y --prefer-online --package=./codex-history-0.1.0.tgz -- codex-history --help
+npx -y --prefer-online --package=./codex-history-0.2.0.tgz -- codex-history --help
 ```
 
 The help lists the default backup, single-thread export and offline conversion. This local build is unpublished.
 
-## Back up conversations
+## Update the backup
 
-Run the following command with the Codex executable on PATH. The CLI starts Codex App Server over standard input and output and requests saved history without resuming threads or starting model turns.
+Make sure the Codex executable is on PATH. The CLI starts Codex App Server over standard input and output and reads saved history without resuming conversations or starting model turns.
 
 ```sh
-npx -y --prefer-online --package=./codex-history-0.1.0.tgz -- codex-history
+npx -y --prefer-online --package=./codex-history-0.2.0.tgz -- codex-history
 ```
 
-By default, the backup includes active and archived conversations visible to the local server across projects, providers and source types, including subagents. The first run can take a long time. Run the same command again to update the backup. The final JSON line on stdout reports the export folder and counts. Check stderr and the exit code for failures. An interrupted or changing conversation can be retried on the next run.
+The default run lists non-archived local conversations across projects and providers, including subagents. The first run can take a long time. Run the same command again for incremental updates. Concurrent calls wait for the current process to exit before opening the history database or starting Codex. Waiting order is unspecified.
 
-- Append `--thread UUID` to update just one thread. Use the ID from its Codex link.
-- Append `--render` to regenerate the Markdown from local JSONL without starting Codex. Combine with `--thread UUID` for one conversation.
+- Append `--thread UUID` to start with one conversation and follow its available parents and linked conversations. Each thread is visited at most once in a run. Archived or unavailable targets are skipped.
+- Append `--render` to regenerate Markdown from SQLite without starting Codex. Combine with `--thread UUID` to force a particular document to refresh. Other documents affected by a change are also refreshed.
 
-## Read the backup
+The final line on stdout reports the export folder, listed and updated threads, rendered documents, skipped references, outstanding gaps and failed exports. A missing range does not stop the rest of the backup. If `gaps` is nonzero, affected documents may be incomplete. Failed local writes and fatal errors set a nonzero exit code.
 
-Open `toc.md` in the exports folder. It groups conversations by working directory and links to `history/md/<thread-id>.md`. Titles, working directories and archive status follow the source metadata. A fork has its own file. YAML front matter records its source ID when available.
+## Find your files
 
-| Platform | Default export folder |
+| Platform | Default data folder |
 | --- | --- |
-| Windows | `%LOCALAPPDATA%\codex-history\Data\exports` |
-| macOS | `~/Library/Application Support/codex-history/exports` |
-| Linux | `$XDG_DATA_HOME/codex-history/exports` or `~/.local/share/codex-history/exports` |
+| Windows | `%LOCALAPPDATA%\\codex-history\\Data` |
+| macOS | `~/Library/Application Support/codex-history` |
+| Linux | `$XDG_DATA_HOME/codex-history` or `~/.local/share/codex-history` |
 
-Markdown shows user messages, annotations and final replies. The corresponding `history/json/<thread-id>.jsonl` contains the server's item data, including intermediate messages, commands and available tool results. Each snapshot references item batches by byte offset and checksum. Keep the original JSONL bytes intact. Regeneration replaces the Markdown files.
+- `history.sqlite` stores conversation metadata, ordered turns, original item records and missing ranges. Keep this file when moving the backup.
+- `exports/toc.md` lists the conversations by last update with their working directories.
+- `exports/history/md/<thread-id>.md` shows the newest turns first. Each turn keeps the original message order. The document links to available conversations, cited turns and successful tools using relative paths.
+- `exports/history/md/tools/<thread-id>/` contains separate Markdown files with recorded tool inputs and results. Calls with a failed or unknown outcome remain in SQLite.
+
+If upgrading from 0.1.0, keep the old JSONL files. The first online run populates a new database from Codex. It does not import, update or delete old JSONL files. Running the new version replaces the generated index and Markdown for exported conversations. A full update omits conversations no longer listed as active from the index and retains their earlier backups.
 
 ## Coverage and privacy
 
-- Keep exports private. They may contain credentials, source files, images and other sensitive information. Treat Markdown links and embedded content as untrusted.
-- The backup reflects what the installed App Server exposes. It cannot recover omitted or truncated output, ephemeral threads or external files referenced only by path. It does not import history back into Codex.
-- The exporter checks list metadata for changes, refreshes unfinished turns and reuses previously saved turns. Older stores may need to read full turn pages. Changes invisible to the server's metadata may go undetected.
-- Threads missing from a later listing stay on disk. If a conversation loses turns or a refreshed turn has fewer items, the exporter reports the discrepancy and preserves the previous snapshot. For a separate backup, copy the entire exports folder to another drive when the command has finished.
+The exporter refreshes active turns and checks the thread list for metadata changes. It retries missing turns independently, with longer intervals after repeated failures. A previously saved turn survives an incomplete read. Older history stores can require reading full pages of turns. Changes invisible to the server's metadata may go undetected.
+
+The backup reflects what the installed App Server exposes. It cannot recover omitted or truncated output, ephemeral threads or external files referenced only by path. It does not import history back into Codex.
+
+Keep the data folder private. It can contain credentials, source files, images and other sensitive information. Treat Markdown links and embedded content as untrusted. To keep a separate backup, copy the folder after all running and waiting commands have finished.
