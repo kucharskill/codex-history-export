@@ -23,7 +23,15 @@ npx -y --prefer-online codex-history-export@latest aaaaaaaa-aaaa-aaaa-aaaa-aaaaa
 npx -y --prefer-online codex-history-export@latest codex://threads/aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa
 ```
 
-`--thread UUID` also works. The exporter follows available parents and linked conversations, visiting each thread at most once per run. It only requests history for threads on the non-archived list. A repeat run still checks metadata for linked threads.
+`--thread UUID` also works. Use `--follow` to choose which parent and linked conversations to fetch when you specify a starting conversation.
+
+| Option | What the exporter fetches |
+| --- | --- |
+| `--follow missing` (default) | Fetch linked conversations missing from SQLite. Stop each branch at the first saved conversation. |
+| `--follow always` | Check all reachable conversations for updates, including saved ones. |
+| `--follow never` | Check only the selected conversation. |
+
+Each mode keeps links to saved conversations and can restore missing Markdown from SQLite. The exporter visits each thread at most once and requests history only for non-archived threads. Without a starting conversation, all modes run a full incremental backup. Use `--help` to see all options.
 
 Append `--render` to regenerate Markdown from SQLite without starting Codex. Combine it with a UUID or link to force a particular document to refresh. Other documents affected by a change are also refreshed.
 

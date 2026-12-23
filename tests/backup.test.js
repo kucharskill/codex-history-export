@@ -58,7 +58,7 @@ function fixture(t) {
     try { return fn(db); } finally { db.close(); }
   }
   return { dir, thread, threads, turns, entries, calls, call, md, out, inspect,
-    run: (rpc = call, select) => backup(root, { id: select, offline: !rpc, server: work => work(rpc) }),
+    run: (rpc = call, select, follow) => backup(root, { id: select, follow, offline: !rpc, server: work => work(rpc) }),
     content: () => readFileSync(md, 'utf8'), toc: () => readFileSync(join(root,'toc.md'), 'utf8'),
     data: () => inspect(db => [...readTurns(db, id)].reverse()),
     gaps: () => inspect(db => db.prepare('select * from gaps').all()) };
@@ -116,7 +116,7 @@ test('a saved parent stays linked and recoverable when it becomes archived', asy
   x.calls.length = 0;
   parent.archived = true;
   unlinkSync(parentFile);
-  const sync = await x.run(x.call, id);
+  const sync = await x.run(x.call, id, 'always');
   assert.equal(sync.skipped, 1);
   assert.equal(sync.rendered, 1);
   assert.equal(readFileSync(parentFile, 'utf8'), saved);
@@ -377,6 +377,45 @@ test('legacy store, scope, annotations and questionnaire rendering', async t => 
   assert.ok(!x.calls.some(c => c.method === 'thread/items/list'));
 });
 
+test('missing stops at a saved parent, restores its file and leaves deeper links for always', async t => {
+  const x = fixture(t);
+  const third = 'eeeeeeee-eeee-eeee-eeee-eeeeeeeeeeee';
+  x.thread.forkedFromId = other;
+  const parent = { ...x.thread, id:other, name:'Parent', forkedFromId:third };
+  x.threads.push(parent, { ...x.thread, id:third, name:'Ancestor', forkedFromId:null });
+  await x.run(x.call, other, 'never');
+  const file = join(x.out, other + '.md');
+  const original = readFileSync(file, 'utf8');
+  unlinkSync(file);
+  parent.name = 'Renamed';
+  for (const mode of [undefined, 'missing', 'never']) {
+    x.calls.length = 0;
+    const stats = await x.run(x.call, id, mode);
+    assert.equal(stats.listed, 1);
+    assert.deepEqual(x.calls.filter(c=>c.method==='thread/list').map(c=>c.includedThreadIds), [[id]]);
+    assert.equal(readFileSync(file, 'utf8'), original);
+    assert.ok(x.content().includes('[Parent](' + other + '.md)'));
+    assert.doesNotMatch(x.toc(), /Ancestor/);
+  }
+  const stats = await x.run(x.call, id, 'always');
+  assert.equal(stats.listed, 3);
+  assert.ok(x.content().includes('[Renamed](' + other + '.md)'));
+  assert.match(x.toc(), /Ancestor/);
+});
+
+test('never skips unsaved citations, missing follows them and a full backup ignores follow', async t => {
+  const x = fixture(t);
+  x.threads.push({ ...x.thread, id:other, name:'Linked' });
+  x.entries[0].item = user('[link](codex://threads/' + other + ')');
+  assert.equal((await x.run(x.call,id,'never')).listed, 1);
+  assert.doesNotMatch(x.toc(), /Linked/);
+  assert.equal((await x.run(x.call,id,'missing')).listed, 2);
+  assert.ok(x.content().includes('[link](' + other + '.md)'));
+  x.threads[1].name = 'Updated';
+  assert.equal((await x.run(x.call,undefined,'never')).listed, 2);
+  assert.match(x.toc(), /Updated/);
+});
+
 test('follow forks and citations once, avoid cycles and never load an archived target', async t => {
   const x=fixture(t);
   x.threads.push({...x.thread,id:other,name:'Origin',forkedFromId:id},{...x.thread,id:archived});
@@ -391,7 +430,7 @@ test('follow forks and citations once, avoid cycles and never load an archived t
   assert.ok(x.content().includes('Continued from [Origin]('+other+'.md)'));
   assert.doesNotMatch(x.content(),/codex:\/\//);
   x.calls.length=0;
-  const repeat=await x.run(x.call,other);
+  const repeat=await x.run(x.call,other,'always');
   assert.equal(repeat.updated,0);
   assert.equal(repeat.rendered,0);
   assert.equal(x.calls.length,2);

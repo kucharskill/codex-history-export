@@ -78,6 +78,25 @@ test('ten independent CLI processes wait and finish after an owner is killed', {
 const id='aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa';
 const other='bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbbb';
 
+test('CLI documents follow modes and rejects invalid values before opening the backup', async t => {
+  const {run}=fixture(t);
+  for (const flag of ['--help','-h']) {
+    const help=await run(flag);
+    assert.equal(help.code,0);
+    assert.match(help.output,/--follow <always\|missing\|never>/);
+    assert.match(help.output,/missing +Fetch .*\(default\)/);
+  }
+  for (const args of [['--follow'],['--follow','invalid']]) {
+    const result=await run(id,...args);
+    assert.equal(result.code,1);
+    assert.equal(result.output,'');
+    assert.match(result.error,/--follow/);
+  }
+  for (const mode of ['always','missing','never']) {
+    assert.equal((await run(id,'--render','--follow',mode)).code,0);
+  }
+});
+
 test('reject duplicate targets both running and queued, release on crash and completion', {timeout: 15000}, async t => {
   const {root, hold, run}=fixture(t);
   const owner=await hold(id);
