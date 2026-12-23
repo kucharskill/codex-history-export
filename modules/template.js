@@ -17,7 +17,7 @@ export function describe(thread, count, gaps, templateMd5) {
   };
 }
 
-function userText(text, info) {
+function userText(text, info, numbering) {
   // Desktop wraps selected text and the user's comments in a machine prompt.
   text = text.replace(/<send_user_message_question_reply>([\s\S]*?)<\/send_user_message_question_reply>/g,
     (original, data) => {
@@ -38,15 +38,18 @@ function userText(text, info) {
       } else if (validId(threadId)) {
         target = 'codex://threads/' + threadId + (validId(turnId) ? '?turnId=' + turnId : '');
       }
-      const source = target ? '[Quoted message](' + target + ')\n\n' : '';
-      return source + '> ' + n.text.replaceAll('\n', '\n> ') + '\n\n' + (n.annotation ?? '');
+      const number = ++numbering.fragment;
+      const label = 'Zaznaczony fragment ' + number + ':';
+      const source = target ? '[' + label + '](' + target + ')' : label;
+      const reply = n.annotation ? '\n\n**Odpowiedź na zaznaczony fragment ' + number + ':**\n\n' + n.annotation : '';
+      return '**' + source + '**\n\n> ' + n.text.replaceAll('\n', '\n> ') + reply;
     }),
       text.slice(match[0].length).replace(/^## My request:\s*/m, '')].join('\n\n');
   } catch { return text; }
 }
 
-function userPart(part, info) {
-  if (part.type === 'text') return userText(part.text, info);
+function userPart(part, info, numbering) {
+  if (part.type === 'text') return userText(part.text, info, numbering);
   const ref = part.path || part.fileId || part.name;
   return '**' + inline(part.type) + '** ' + (ref ? inline(ref) : '(see SQLite)');
 }
@@ -125,6 +128,14 @@ function threadLink(id, catalog) {
   return target ? '[' + inline(target.title) + '](' + target.linkPath + ')' : inline(id) + ' (unavailable)';
 }
 
+const pad = value => String(value).padStart(2, '0');
+
+function message(author, time, body) {
+  // Keep block Markdown (including tables, fenced code and quotes) on its own line.
+  const separate = body.includes('\n') || /^(?:[#>|`~]|[-+*](?:\s|[-*])|\d+[.)]\s)/.test(body);
+  return '\n**' + author + (time ? ' · ' + time : '') + ':**' + (separate ? '\n\n' : ' ') + body + '\n';
+}
+
 export function* markdown(info, turns, catalog, anchors, saveTool) {
   const { turnIds, gaps, refs, revision, rendered, chronological, linkPath, ...frontmatter } = info;
   yield '---\n' + stringify(frontmatter, { lineWidth: 0 }) + '---\n\n# ' + inline(info.title) + '\n\n';
@@ -139,21 +150,31 @@ export function* markdown(info, turns, catalog, anchors, saveTool) {
   const incomplete = new Set(gaps.map(g => g.turn_id));
   const boundary = parent && [...turnIds].findLast(id => parent.turnIds.has(id));
   const divider = boundary ? '\n---\n\nContinued from ' + threadLink(parent.thread_id, catalog) + '\n\n---\n' : '';
+  let lastDay;
   for (const turn of turns) {
     if (!chronological && turn.id === boundary) yield divider;
-    const date = iso(turn.startedAt);
-    yield '\n<a id="' + anchor(turn.id) + '"></a>\n\n## ' + turn.number +
-      (date ? ' · ' + date.replace('T', ' ').replace('.000Z', ' UTC') : '') +
-      (turn.status === 'completed' ? '' : ' · ' + inline(turn.status)) + '\n';
+    yield '\n<a id="' + anchor(turn.id) + '"></a>\n';
+    let time;
+    if (turn.startedAt != null) {
+      const date = new Date(turn.startedAt * 1000);
+      const day = [pad(date.getDate()), pad(date.getMonth() + 1), date.getFullYear()].join('.');
+      if (day !== lastDay) yield '\n**' + day + '**\n';
+      lastDay = day;
+      time = pad(date.getHours()) + ':' + pad(date.getMinutes());
+    }
+    if (turn.status !== 'completed') yield '\n*' + inline(turn.status) + '*\n';
     if (incomplete.has(turn.id)) yield '\n> Incomplete turn.\n';
     let toolList = false;
     for (const [index, item] of turn.items.entries()) {
       if (item.type === 'userMessage') {
-        const body = item.content.map(part => userPart(part, info)).join('\n\n').trim();
-        yield '\n### User\n\n' + relative(body, catalog, anchors) + '\n';
+        const numbering = { fragment: 0 };
+        const body = item.content.map(part => userPart(part, info, numbering)).join('\n\n').trim();
+        yield message('User', time, relative(body, catalog, anchors));
+        time = null;
       } else if (item.type === 'agentMessage' && item.phase !== 'commentary') {
         const body = item.text.replace(/:codex-annotation\{index="(\d+)"[^}]*\}/g, '**$1.**');
-        yield '\n### Codex\n\n' + relative(body.trim(), catalog, anchors) + '\n';
+        yield message('Codex', time, relative(body.trim(), catalog, anchors));
+        time = null;
       } else if (successful(item)) {
         if (!toolList) yield '\n### Tools\n\n';
         toolList = true;

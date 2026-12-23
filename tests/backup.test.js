@@ -397,7 +397,7 @@ test('chronological copy streams only the selected chat and preserves the regula
   assert.deepEqual(x.calls.filter(c=>c.method==='thread/list').map(c=>c.includedThreadIds), [[id]]);
   const dir = join(x.dir, 'exports/history/chronological');
   const md = readFileSync(join(dir, id + '.md'), 'utf8');
-  assert.match(md, /Oldest turns first[\s\S]*## 1[\s\S]*Hello[\s\S]*World[\s\S]*## 2[\s\S]*Done[\s\S]*Continued from[\s\S]*## 3[\s\S]*After fork/);
+  assert.match(md, /Oldest turns first[\s\S]*Hello[\s\S]*World[\s\S]*turn-second[\s\S]*Done[\s\S]*Continued from[\s\S]*turn-third[\s\S]*After fork/);
   assert.ok(md.includes('[origin](../md/' + other + '.md#turn-' + first + ')'));
   assert.ok(md.includes('[Parent](../md/' + other + '.md)'));
   assert.match(readFileSync(join(dir, md.match(/\]\((tools\/[^)]+)\)/)[1]), 'utf8'), /echo hello/);
@@ -406,6 +406,29 @@ test('chronological copy streams only the selected chat and preserves the regula
   assert.deepEqual(cache(), saved);
   await x.run(x.call, id, 'never');
   assert.match(x.content(), /Newest turns first[\s\S]*After fork[\s\S]*Continued from[\s\S]*Done/);
+});
+
+test('local dates change once at midnight in either direction and quote numbers restart per message', async t => {
+  const x = fixture(t);
+  const stamp = (day, hour, minute) => new Date(2026, 11, day, hour, minute, 37).getTime() / 1000;
+  x.turns[0].startedAt = stamp(22, 23, 58);
+  x.turns[1].startedAt = stamp(22, 23, 59);
+  x.turns.push({ ...header('third'), startedAt: stamp(23, 0, 1) });
+  const note = user('# Response annotations:\n<response-annotations>[{"text":"A","annotation":"B"}]</response-annotations>');
+  x.entries[1].item = note;
+  x.entries.push({ turnId: 'third', item: note });
+  await x.run();
+  await backup(join(x.dir,'exports'), { id, chronological: true, offline: true });
+  const copy = readFileSync(join(x.dir,'exports/history/chronological',id+'.md'),'utf8');
+  for (const md of [x.content(), copy]) {
+    assert.equal(md.match(/\*\*22\.12\.2026\*\*/g)?.length, 1);
+    assert.equal(md.match(/\*\*23\.12\.2026\*\*/g)?.length, 1);
+    assert.equal(md.match(/Zaznaczony fragment 1:/g)?.length, 2);
+    assert.ok(md.includes('**User · 23:58:** Hello'));
+    assert.doesNotMatch(md, /^## |23:58:37/m);
+  }
+  assert.match(copy, /23:58[\s\S]*23:59[\s\S]*23\.12\.2026[\s\S]*00:01/);
+  assert.match(x.content(), /00:01[\s\S]*22\.12\.2026[\s\S]*23:59[\s\S]*23:58/);
 });
 
 test('local quotes link to saved turns and keep comments when the source is missing', async t => {
@@ -419,9 +442,11 @@ test('local quotes link to saved turns and keep comments when the source is miss
     JSON.stringify(notes) + '</response-annotations>\n## My request:\nContinue');
   await x.run(x.call, id);
   const md = x.content();
-  const link = '[Quoted message](#turn-' + first + ')\n\n';
+  const link = n => '**[Zaznaczony fragment ' + n + ':](#turn-' + first + ')**\n\n';
   assert.ok(md.includes('id="turn-' + first + '"'));
-  assert.ok(md.includes(link + '> World\n\nOne\n\n' + link + '> World\n\nTwo\n\n> Missing\n\nThree\n\nContinue'));
+  assert.ok(md.includes(link(1) + '> World\n\n**Odpowiedź na zaznaczony fragment 1:**\n\nOne'));
+  assert.ok(md.includes(link(2) + '> World\n\n**Odpowiedź na zaznaczony fragment 2:**\n\nTwo'));
+  assert.ok(md.includes('**Zaznaczony fragment 3:**\n\n> Missing\n\n**Odpowiedź na zaznaczony fragment 3:**\n\nThree\n\nContinue'));
 });
 
 test('legacy store, scope, annotations and questionnaire rendering', async t => {
@@ -431,7 +456,7 @@ test('legacy store, scope, annotations and questionnaire rendering', async t => 
   x.entries[0].item = user('# Response annotations:\n<response-annotations>[{"text":"quote","annotation":"note"}]</response-annotations>\n## My request:\nBody');
   x.entries[1].item = user('<send_user_message_question_reply>[{"question":"Choose","answer":"A"}]</send_user_message_question_reply>');
   assert.equal((await x.run(x.call,id)).updated, 1);
-  assert.match(x.content(), /> quote\n\nnote\n\nBody/);
+  assert.ok(x.content().includes('> quote\n\n**Odpowiedź na zaznaczony fragment 1:**\n\nnote\n\nBody'));
   assert.match(x.content(), /> Choose\n\nA/);
   assert.doesNotMatch(x.content(), /response-annotations/);
   assert.ok(!x.calls.some(c => c.method === 'thread/items/list'));
@@ -529,7 +554,7 @@ test('a structured quotation alone brings in its thread and points to a real tur
   x.entries[0].item = user('# Response annotations:\n<response-annotations>' +
     JSON.stringify(notes) + '</response-annotations>\n## My request:\nContinue');
   assert.equal((await x.run(x.call,id)).updated,2);
-  assert.ok(x.content().includes('[Quoted message](' + other + '.md#turn-' + first + ')'));
+  assert.ok(x.content().includes('[Zaznaczony fragment 1:](' + other + '.md#turn-' + first + ')'));
   assert.ok(readFileSync(join(x.out,other+'.md'),'utf8').includes('id="turn-'+first+'"'));
 });
 
