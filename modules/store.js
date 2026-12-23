@@ -6,8 +6,8 @@ import { validId } from './links.js';
 
 export class DuplicateThreadError extends Error {}
 
-// Reserve an explicit target before joining the global queue. Keep the file
-// after release so two contenders always lock the same SQLite database.
+// The per-thread reservation covers only the wait for the global lock.
+// Keep the file so all contenders lock the same SQLite database.
 export async function locked(dir, work, id) {
   if (!id) return processLock(dir, work);
   if (!validId(id)) throw Error('Invalid thread ID.');
@@ -21,7 +21,12 @@ export async function locked(dir, work, id) {
       if (e.errcode !== 5) throw e;
       throw new DuplicateThreadError('This conversation is currently being processed. Please try again in 30 seconds.');
     }
-    return await processLock(dir, work);
+    return await processLock(dir, () => {
+      // We now own the global lock. Admit one follow-up before reading
+      // any history so that an event arriving during this run is covered.
+      reservation.exec('ROLLBACK');
+      return work();
+    });
   } finally { reservation.close(); }
 }
 

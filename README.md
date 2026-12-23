@@ -45,11 +45,11 @@ npx -y --prefer-online codex-history-export@latest --hook --follow never
 
 `--hook` reads one JSON object from standard input. It requires `hook_event_name` equal to `Stop` and a UUID in `session_id`. Omit positional targets and `--thread`. Invalid input or conflicting targets exit with code `1` before any backup starts.
 
-Success and duplicate requests exit silently with code `0`. A duplicate leaves the existing export running and does not schedule another pass.
+If the conversation is being exported, the next Stop event queues one more pass. That pass reads the latest history when it starts. While a pass is waiting, further events for the same conversation exit silently with code `0`. Successful exports also exit silently with code `0`.
 
 ## Concurrency and results outside hook mode
 
-If a command with the same explicit thread ID is waiting or running, the new command exits immediately with code `2` and a message on stderr. This also applies to `--render`. Full backups and links discovered during a run do not reserve individual IDs. Other commands wait for their turn before starting Codex or opening the history database. Waiting order is unspecified.
+Only one export runs at a time. Each explicit thread ID can have one waiting request, even while that thread is being exported. The waiting slot opens again as soon as the queued request starts. If the slot is occupied, the new command exits immediately with code `2` and a message on stderr. This also applies to `--render`. Full backups and links discovered during a run do not reserve individual IDs. Waiting commands start Codex and open the history database only after acquiring the global lock. Waiting order is unspecified.
 
 The CLI prints a JSON object on stdout. `markdown` is the path to the selected conversation or to `toc.md` for a full backup. It is `null` if no local document exists. `root` gives the export folder. `duration_ms` includes time spent waiting.
 

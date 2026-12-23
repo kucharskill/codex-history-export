@@ -32,7 +32,7 @@ async function main() {
   --thread UUID  Alternative to a positional UUID or link.
   --hook         Read a Codex Stop event from stdin. Use session_id as the only target.
                  Example: ${pkg.name} --hook --follow never
-                 Success and duplicate requests exit silently with code 0.
+                 Success and already queued requests exit silently with code 0.
   --follow       Control how to fetch parents and linked conversations.
     missing      Fetch only threads missing from SQLite. Stop at saved threads (default).
     always       Recursively check all available linked threads for updates.
@@ -40,7 +40,8 @@ async function main() {
   --render       Rebuild Markdown from SQLite without starting Codex.
   -h, --help     Show this help.
   --version      Show the package version.
-Outside hook mode: JSON with the Markdown path and statistics. Exit 2 if the thread is already queued or running.`);
+One export runs at a time. One more request per thread can wait.
+Outside hook mode: JSON with the Markdown path and statistics. Exit 2 if the thread already has a waiting request.`);
   if (values.version) return console.log(pkg.version);
   const targets = [...positionals, ...(values.thread ?? [])];
   if (targets.length > 1 || (values.hook && targets.length)) throw Error('Specify only one conversation.');

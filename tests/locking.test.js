@@ -6,7 +6,7 @@ import { existsSync, mkdirSync, mkdtempSync, rmSync, readdirSync } from 'node:fs
 import { resolve, join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { setTimeout as sleep } from 'node:timers/promises';
-import { openHistory } from '../modules/store.js';
+import { locked, openHistory } from '../modules/store.js';
 
 function fixture(t) {
   mkdirSync('.tmp', {recursive:true});
@@ -142,11 +142,37 @@ test('invalid Stop requests fail privately before creating a backup', async t=>{
   assert.ok(!existsSync(root));
 });
 
-test('a duplicate Stop event succeeds silently instead of requesting continuation', async t=>{
+test('one Stop waits behind an active export and further events exit silently', {timeout:15000}, async t=>{
   const {root,hook,hold}=fixture(t);
-  await hold(id);
-  assert.deepEqual(await hook(stop),{code:0,output:'',error:''});
+  const owner=await hold(id);
+  const events=[hook(stop),hook(stop)];
+  const silent={code:0,output:'',error:''};
+  assert.deepEqual(await Promise.race(events),silent);
+  assert.equal(owner.exitCode,null);
   assert.ok(!existsSync(join(root,'history.sqlite')));
+  owner.kill('SIGKILL');
+  assert.deepEqual(await Promise.all(events),[silent,silent]);
+  assert.ok(existsSync(join(root,'exports','history','md',id+'.md')));
+  const db=new DatabaseSync(join(root,'history.sqlite'),{readOnly:true});
+  try { assert.equal(db.prepare('SELECT run FROM progress').get().run,1); }
+  finally {db.close();}
+});
+
+test('a queued export reopens its waiting slot before doing any work', {timeout:15000}, async t=>{
+  const {root,run,hold}=fixture(t);
+  const owner=await hold(other);
+  // locked() reserves the thread synchronously, then waits for the global lock.
+  const second=locked(root,async()=>{
+    const requests=[run(id,'--render'),run(id,'--render')];
+    assert.equal((await Promise.race(requests)).code,2);
+    assert.ok(!existsSync(join(root,'history.sqlite')));
+    return requests;
+  },id);
+  try {
+    assert.equal((await run(id,'--render')).code,2);
+  } finally { owner.kill('SIGKILL'); }
+  const results=await Promise.all(await second);
+  assert.deepEqual(results.map(r=>r.code).sort(),[0,2]);
 });
 
 test('CLI documents follow modes and rejects invalid values before opening the backup', async t => {
@@ -169,7 +195,7 @@ test('CLI documents follow modes and rejects invalid values before opening the b
   }
 });
 
-test('reject duplicate targets both running and queued, release on crash and completion', {timeout: 15000}, async t => {
+test('each thread can queue one request behind an active export, including its own', {timeout: 15000}, async t => {
   const {root, hold, run}=fixture(t);
   const owner=await hold(id);
   function duplicate(result) {
@@ -178,15 +204,17 @@ test('reject duplicate targets both running and queued, release on crash and com
     assert.ok(result.error.trim().split(/\r?\n/).includes( 'This conversation is currently being processed. Please try again in 30 seconds.'));
     assert.equal(owner.exitCode,null);
   }
-  duplicate(await run('codex://threads/'+id.toUpperCase(),'--render'));
-  // The global owner is still running. Exactly one of these two must wait.
+  const same=[run(id,'--render'),run('codex://threads/'+id.toUpperCase(),'--render')];
+  duplicate(await Promise.race(same));
   const clients=[run(other,'--render'),run('--thread','codex://threads/'+other+'?turnId='+id,'--render')];
   duplicate(await Promise.race(clients));
   assert.ok(!readdirSync(root).includes('history.sqlite'));
   owner.kill('SIGKILL');
-  const results=await Promise.all(clients);
-  assert.deepEqual(results.map(r=>r.code).sort(),[0,2]);
-  assert.equal(JSON.parse(results.find(r=>r.code===0).output).markdown,null);
+  for (const pair of [same,clients]) {
+    const results=await Promise.all(pair);
+    assert.deepEqual(results.map(r=>r.code).sort(),[0,2]);
+    assert.equal(JSON.parse(results.find(r=>r.code===0).output).markdown,null);
+  }
   for (const target of [id,other]) assert.equal((await run(target,'--render')).code,0);
 });
 
