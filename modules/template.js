@@ -17,7 +17,7 @@ export function describe(thread, count, gaps, templateMd5) {
   };
 }
 
-function userText(text) {
+function userText(text, info) {
   // Desktop wraps selected text and the user's comments in a machine prompt.
   text = text.replace(/<send_user_message_question_reply>([\s\S]*?)<\/send_user_message_question_reply>/g,
     (original, data) => {
@@ -32,8 +32,12 @@ function userText(text) {
     const notes = JSON.parse(match[1]);
     return [...notes.map(n => {
       const { threadId, turnId } = n.source ?? {};
-      const target = validId(threadId) ? 'codex://threads/' + threadId +
-        (validId(turnId) ? '?turnId=' + turnId : '') : null;
+      let target;
+      if (threadId == null || threadId === info.thread_id) {
+        if (validId(turnId) && info.turnIds.has(turnId)) target = '#' + anchor(turnId);
+      } else if (validId(threadId)) {
+        target = 'codex://threads/' + threadId + (validId(turnId) ? '?turnId=' + turnId : '');
+      }
       const source = target ? '[Quoted message](' + target + ')\n\n' : '';
       return source + '> ' + n.text.replaceAll('\n', '\n> ') + '\n\n' + (n.annotation ?? '');
     }),
@@ -41,8 +45,8 @@ function userText(text) {
   } catch { return text; }
 }
 
-function userPart(part) {
-  if (part.type === 'text') return userText(part.text);
+function userPart(part, info) {
+  if (part.type === 'text') return userText(part.text, info);
   const ref = part.path || part.fileId || part.name;
   return '**' + inline(part.type) + '** ' + (ref ? inline(ref) : '(see SQLite)');
 }
@@ -146,7 +150,7 @@ export function* markdown(info, turns, catalog, anchors, saveTool) {
     let toolList = false;
     for (const [index, item] of turn.items.entries()) {
       if (item.type === 'userMessage') {
-        const body = item.content.map(userPart).join('\n\n').trim();
+        const body = item.content.map(part => userPart(part, info)).join('\n\n').trim();
         yield '\n### User\n\n' + relative(body, catalog, anchors) + '\n';
       } else if (item.type === 'agentMessage' && item.phase !== 'commentary') {
         const body = item.text.replace(/:codex-annotation\{index="(\d+)"[^}]*\}/g, '**$1.**');

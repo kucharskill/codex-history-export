@@ -125,7 +125,10 @@ export async function renderAll(db, root, stats, force, selected) {
   for (const [id, info] of catalog) {
     const path = join(dir, id + '.md');
     try {
-      const reuse = !(force && (!selected || selected === id)) && currentTemplate(path);
+      // A targeted export defers template-only upgrades for unrelated chats.
+      const targeted = !selected || selected === id;
+      if (force && !targeted) continue;
+      const reuse = !force && (targeted ? currentTemplate(path) : existsSync(path));
       let cached;
       if (reuse) {
         const row = db.prepare('SELECT anchors FROM render_cache WHERE thread=?').get(id);

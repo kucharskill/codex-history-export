@@ -168,6 +168,19 @@ test('build one index after following references, grouped by cwd and latest acti
   assert.equal(x.toc(), index);
 });
 
+test('a targeted export defers unrelated template upgrades until that chat is selected', async t => {
+  const x = fixture(t);
+  x.threads.push({ ...x.thread, id: other });
+  await x.run();
+  const old = x.content().replace(/template_md5:.*/, 'renderer: 3');
+  writeFileSync(x.md, old);
+  assert.equal((await x.run(x.call, other, 'never')).rendered, 0);
+  assert.equal((await x.run(null, other)).rendered, 1);
+  assert.equal(x.content(), old);
+  assert.equal((await x.run(x.call, id)).rendered, 1);
+  assert.match(x.content(), /template_md5:/);
+});
+
 test('only documents missing the current template checksum need a refresh when data is unchanged', async t => {
   const x = fixture(t);
   x.threads.push({ ...x.thread, id: other });
@@ -362,6 +375,22 @@ test('short source and pagination loop preserve previous results', async t => {
   await x.run();
   assert.equal(x.data().length,2);
   assert.ok(x.gaps().some(g=>g.scope==='range'));
+});
+
+test('local quotes link to saved turns and keep comments when the source is missing', async t => {
+  const x = fixture(t);
+  const notes = [
+    { text: 'World', annotation: 'One', source: { turnId: first } },
+    { text: 'World', annotation: 'Two', source: { threadId: id, turnId: first } },
+    { text: 'Missing', annotation: 'Three', source: { turnId: other } },
+  ];
+  x.entries[1].item = user('# Response annotations:\n<response-annotations>' +
+    JSON.stringify(notes) + '</response-annotations>\n## My request:\nContinue');
+  await x.run(x.call, id);
+  const md = x.content();
+  const link = '[Quoted message](#turn-' + first + ')\n\n';
+  assert.ok(md.includes('id="turn-' + first + '"'));
+  assert.ok(md.includes(link + '> World\n\nOne\n\n' + link + '> World\n\nTwo\n\n> Missing\n\nThree\n\nContinue'));
 });
 
 test('legacy store, scope, annotations and questionnaire rendering', async t => {
