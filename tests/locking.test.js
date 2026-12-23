@@ -81,16 +81,16 @@ const other='bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbbb';
 test('reject duplicate targets both running and queued, release on crash and completion', {timeout: 15000}, async t => {
   const {root, hold, run}=fixture(t);
   const owner=await hold(id);
-  function duplicate(result, target) {
+  function duplicate(result) {
     assert.equal(result.code,2);
     assert.equal(result.output,'');
-    assert.ok(result.error.includes(target + ' is already queued or running.'));
+    assert.equal(result.error.trim(), 'This conversation is currently being processed. Please try again in 30 seconds.');
     assert.equal(owner.exitCode,null);
   }
-  duplicate(await run('codex://threads/'+id.toUpperCase(),'--render'),id);
+  duplicate(await run('codex://threads/'+id.toUpperCase(),'--render'));
   // The global owner is still running. Exactly one of these two must wait.
   const clients=[run(other,'--render'),run('--thread','codex://threads/'+other+'?turnId='+id,'--render')];
-  duplicate(await Promise.race(clients),other);
+  duplicate(await Promise.race(clients));
   assert.ok(!readdirSync(root).includes('history.sqlite'));
   owner.kill('SIGKILL');
   const results=await Promise.all(clients);

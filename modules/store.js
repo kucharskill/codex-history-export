@@ -19,7 +19,7 @@ export async function locked(dir, work, id) {
     try { reservation.exec('BEGIN IMMEDIATE'); }
     catch (e) {
       if (e.errcode !== 5) throw e;
-      throw new DuplicateThreadError('Thread ' + id + ' is already queued or running.');
+      throw new DuplicateThreadError('This conversation is currently being processed. Please try again in 30 seconds.');
     }
     return await processLock(dir, work);
   } finally { reservation.close(); }
