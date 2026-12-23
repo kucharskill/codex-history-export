@@ -6,8 +6,9 @@ import { mkdirSync, mkdtempSync, rmSync, readdirSync } from 'node:fs';
 import { resolve, join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { setTimeout as sleep } from 'node:timers/promises';
+import { openHistory } from '../modules/store.js';
 
-test('ten independent CLI processes wait and finish after an owner is killed', {timeout: 30000}, async t => {
+function fixture(t) {
   mkdirSync('.tmp', {recursive:true});
   const dir=mkdtempSync(resolve('.tmp','concurrency-'));
   const root=process.platform==='win32' ? join(dir,'codex-history','Data')
@@ -27,13 +28,30 @@ test('ten independent CLI processes wait and finish after an owner is killed', {
     await Promise.all(processes.map(c=>c.exitCode===null && !c.signalCode ? once(c,'exit') : undefined));
     rmSync(dir,{recursive:true,force:true,maxRetries:5});
   });
-  const owner=start(['--input-type=module','-e',`
+  async function hold(id) {
+    const owner=start(['--input-type=module','-e',`
     import {locked} from './modules/store.js';
     await locked(process.argv[1],async()=>{
       console.log('locked');
       await new Promise(resolve=>setTimeout(resolve,20000));
-    });`,root]);
-  await once(owner.stdout,'data');
+    },process.argv[2]);`,root,...(id ? [id] : [])]);
+    await once(owner.stdout,'data');
+    return owner;
+  }
+  async function run(...args) {
+    const child=start(['cli.js', ...args]);
+    let output='', error='';
+    child.stdout.setEncoding('utf8').on('data',s=>output+=s);
+    child.stderr.setEncoding('utf8').on('data',s=>error+=s);
+    const [code]=await once(child,'close');
+    return {code, output, error};
+  }
+  return {root, start, hold, run};
+}
+
+test('ten independent CLI processes wait and finish after an owner is killed', {timeout: 30000}, async t => {
+  const {root, start, hold}=fixture(t);
+  const owner=await hold();
   const clients=Array.from({length:10},()=>start(['cli.js','--render']));
   const results=clients.map(async c=>{
     let output='';
@@ -47,9 +65,60 @@ test('ten independent CLI processes wait and finish after an owner is killed', {
   owner.kill('SIGKILL');
   for(const {code,output} of await Promise.all(results)){
     assert.equal(code,0);
-    assert.equal(JSON.parse(output).root,join(root,'exports'));
+    const result=JSON.parse(output);
+    assert.equal(result.root,join(root,'exports'));
+    assert.equal(result.markdown,join(root,'exports','toc.md'));
+    assert.ok(Number.isInteger(result.duration_ms) && result.duration_ms >= 0);
   }
   const db=new DatabaseSync(join(root,'history.sqlite'),{readOnly:true});
   try { assert.equal(db.prepare('pragma integrity_check').get().integrity_check,'ok'); }
   finally { db.close(); }
+});
+
+const id='aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa';
+const other='bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbbb';
+
+test('reject duplicate targets both running and queued, release on crash and completion', {timeout: 15000}, async t => {
+  const {root, hold, run}=fixture(t);
+  const owner=await hold(id);
+  function duplicate(result, target) {
+    assert.equal(result.code,2);
+    assert.equal(result.output,'');
+    assert.ok(result.error.includes(target + ' is already queued or running.'));
+    assert.equal(owner.exitCode,null);
+  }
+  duplicate(await run('codex://threads/'+id.toUpperCase(),'--render'),id);
+  // The global owner is still running. Exactly one of these two must wait.
+  const clients=[run(other,'--render'),run('--thread','codex://threads/'+other+'?turnId='+id,'--render')];
+  duplicate(await Promise.race(clients),other);
+  assert.ok(!readdirSync(root).includes('history.sqlite'));
+  owner.kill('SIGKILL');
+  const results=await Promise.all(clients);
+  assert.deepEqual(results.map(r=>r.code).sort(),[0,2]);
+  assert.equal(JSON.parse(results.find(r=>r.code===0).output).markdown,null);
+  for (const target of [id,other]) assert.equal((await run(target,'--render')).code,0);
+});
+
+test('UUID and Codex links select the same Markdown, ambiguous or invalid inputs fail', async t => {
+  const {root,run}=fixture(t);
+  for (const args of [[id,other],[id,'--thread',id],['--thread',id,'--thread',other],
+    ['codex://threads/invalid'],['https://threads/'+id],['codex://threads/'+id+'/invalid']]) {
+    const result=await run(...args,'--render');
+    assert.equal(result.code,1);
+    assert.equal(result.output,'');
+  }
+  mkdirSync(root,{recursive:true});
+  const db=openHistory(root);
+  try {
+    db.prepare('INSERT INTO threads(id,metadata) VALUES(?,?)').run(id,JSON.stringify({id,name:'Sample'}));
+  } finally {db.close();}
+  for (const args of [[id],['codex://threads/'+id.toUpperCase()],['--thread',id],
+    ['codex://threads/'+id+'/turns/'+other]]) {
+    const result=await run(...args,'--render');
+    assert.equal(result.code,0,result.error);
+    const stats=JSON.parse(result.output);
+    assert.equal(stats.markdown,join(root,'exports','history','md',id+'.md'));
+    assert.equal(stats.rendered,1);
+    assert.equal(stats.failed,0);
+  }
 });

@@ -2,10 +2,32 @@ import { DatabaseSync } from 'node:sqlite';
 import { mkdirSync } from 'node:fs';
 import { join } from 'node:path';
 import { setTimeout as sleep } from 'node:timers/promises';
+import { validId } from './links.js';
+
+export class DuplicateThreadError extends Error {}
+
+// Reserve an explicit target before joining the global queue. Keep the file
+// after release so two contenders always lock the same SQLite database.
+export async function locked(dir, work, id) {
+  if (!id) return processLock(dir, work);
+  if (!validId(id)) throw Error('Invalid thread ID.');
+  const locks = join(dir, 'locks');
+  mkdirSync(locks, { recursive: true, mode: 0o700 });
+  const reservation = new DatabaseSync(join(locks, id.toLowerCase() + '.sqlite'));
+  try {
+    reservation.exec('PRAGMA busy_timeout = 0');
+    try { reservation.exec('BEGIN IMMEDIATE'); }
+    catch (e) {
+      if (e.errcode !== 5) throw e;
+      throw new DuplicateThreadError('Thread ' + id + ' is already queued or running.');
+    }
+    return await processLock(dir, work);
+  } finally { reservation.close(); }
+}
 
 // Acquire before starting Codex. The OS releases this separate database lock
 // if the process dies, even when the file itself remains on disk.
-export async function locked(dir, work) {
+async function processLock(dir, work) {
   mkdirSync(dir, { recursive: true, mode: 0o700 });
   const guard = new DatabaseSync(join(dir, 'process.lock.sqlite'));
   try {

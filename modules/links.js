@@ -1,6 +1,14 @@
 const uuid = '[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}';
 const exact = new RegExp('^' + uuid + '$', 'i');
 export const validId = id => typeof id === 'string' && exact.test(id);
+const threadLink = new RegExp('^codex://threads/(' + uuid + ')(?:/turns/' + uuid + ')?/?(?:[?#]\\S*)?$', 'i');
+
+export function threadId(value) {
+  const id = validId(value) ? value : threadLink.exec(value)?.[1];
+  if (!id) throw Error('Expected a thread UUID or codex://threads/UUID link.');
+  return id.toLowerCase();
+}
+
 export const url = 'codex://threads/(' + uuid + ')(?:/turns/|[?#](?:turnId=|turn-|turn=)?)?(' + uuid + ')?';
 export const references = new RegExp(url, 'gi');
 

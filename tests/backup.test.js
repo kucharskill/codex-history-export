@@ -296,6 +296,12 @@ test('follow forks and citations once, avoid cycles and never load an archived t
   assert.ok(x.content().includes('[there]('+other+'.md#turn-'+first+')'));
   assert.ok(x.content().includes('Continued from [Origin]('+other+'.md)'));
   assert.doesNotMatch(x.content(),/codex:\/\//);
+  x.calls.length=0;
+  const repeat=await x.run(x.call,other);
+  assert.equal(repeat.updated,0);
+  assert.equal(repeat.rendered,0);
+  assert.equal(x.calls.length,3);
+  assert.ok(x.calls.every(c=>c.method==='thread/list'));
   x.threads[1].name='Changed title';
   await x.run(x.call,other);
   assert.match(x.content(),/Changed title/);

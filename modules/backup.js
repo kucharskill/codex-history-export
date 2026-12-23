@@ -68,5 +68,5 @@ export async function backup(root, { id, offline, server = withServer } = {}) {
       }
       return stats;
     } finally { db.close(); }
-  });
+  }, id);
 }

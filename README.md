@@ -18,12 +18,26 @@ Make sure the Codex executable is on PATH. The CLI starts Codex App Server over 
 npx -y --prefer-online --package=./codex-history-0.2.0.tgz -- codex-history
 ```
 
-The default run lists non-archived local conversations across projects and providers, including subagents. The first run can take a long time. Run the same command again for incremental updates. Concurrent calls wait for the current process to exit before opening the history database or starting Codex. Waiting order is unspecified.
+The default run lists non-archived local conversations across projects and providers, including subagents. The first run can take a long time. Run the same command again for incremental updates.
 
-- Append `--thread UUID` to start with one conversation and follow its available parents and linked conversations. Each thread is visited at most once in a run. The exporter only requests history for threads on the non-archived list.
-- Append `--render` to regenerate Markdown from SQLite without starting Codex. Combine with `--thread UUID` to force a particular document to refresh. Other documents affected by a change are also refreshed.
+To start with one conversation, append its UUID or Codex link. Both examples select the same conversation.
 
-The final line on stdout reports the export folder, listed and updated threads, rendered documents, skipped references, outstanding gaps and failed exports. A missing range does not stop the rest of the backup. If `gaps` is nonzero, affected documents may be incomplete. Failed local writes and fatal errors set a nonzero exit code.
+```sh
+codex-history aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa
+codex-history codex://threads/aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa
+```
+
+`--thread UUID` also works. The exporter follows available parents and linked conversations, visiting each thread at most once per run. It only requests history for threads on the non-archived list. A repeat run still checks metadata for linked threads.
+
+Append `--render` to regenerate Markdown from SQLite without starting Codex. Combine it with a UUID or link to force a particular document to refresh. Other documents affected by a change are also refreshed.
+
+## Concurrency and results
+
+If a command with the same explicit thread ID is waiting or running, the new command exits immediately with code `2` and a message on stderr. This also applies to `--render`. Full backups and links discovered during a run do not reserve individual IDs. Other commands wait for their turn before starting Codex or opening the history database. Waiting order is unspecified.
+
+The CLI prints a JSON object on stdout. `markdown` is the path to the selected conversation or to `toc.md` for a full backup. It is `null` if no local document exists. `root` gives the export folder. `duration_ms` includes time spent waiting.
+
+The counters report listed and updated threads, rendered documents, skipped references, outstanding gaps and failed exports. A missing range does not stop the rest of the backup. If `gaps` is nonzero, affected documents may be incomplete. Failed local writes and fatal errors set exit code `1`.
 
 ## Find your files
 
