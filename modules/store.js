@@ -109,9 +109,10 @@ export function repairs(db, run) {
   };
 }
 
-export function* readTurns(db, id) {
+export function* readTurns(db, id, chronological = false) {
   const items = db.prepare('SELECT entry FROM items WHERE thread=? AND turn=? ORDER BY position');
-  for (const row of db.prepare('SELECT * FROM turns WHERE thread=? ORDER BY position DESC').iterate(id)) {
+  const order = chronological ? 'ASC' : 'DESC';
+  for (const row of db.prepare('SELECT * FROM turns WHERE thread=? ORDER BY position ' + order).iterate(id)) {
     const entries = Array.from(items.iterate(id, row.id), r => JSON.parse(r.entry).item);
     if (entries.length !== row.item_count) throw Error('Inconsistent saved item count.');
     yield { ...JSON.parse(row.header), items: entries, number: row.position + 1 };

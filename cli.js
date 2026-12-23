@@ -24,9 +24,10 @@ async function main() {
   const { values, positionals } = parseArgs({ allowPositionals: true, options: {
     help: { type: 'boolean', short: 'h' }, version: { type: 'boolean' },
     thread: { type: 'string', multiple: true }, render: { type: 'boolean' },
-    follow: { type: 'string' }, hook: { type: 'boolean' },
+    follow: { type: 'string' }, hook: { type: 'boolean' }, chronological: { type: 'boolean' },
   } });
   if (values.help) return console.log(`Usage: ${pkg.name} [UUID | codex://threads/UUID] [--follow <always|missing|never>] [--render]
+  --chronological  Export one UUID or link oldest first to history/chronological. Implies --follow never.
   No target      Back up all non-archived local conversations regardless of --follow.
   UUID or link   Update the selected conversation.
   --thread UUID  Alternative to a positional UUID or link.
@@ -44,15 +45,16 @@ One export runs at a time. One more request per thread can wait.
 Outside hook mode: JSON with the Markdown path and statistics. Exit 2 if the thread already has a waiting request.`);
   if (values.version) return console.log(pkg.version);
   const targets = [...positionals, ...(values.thread ?? [])];
+  if (values.chronological && values.hook) throw Error('Cannot combine --chronological and --hook.');
   if (targets.length > 1 || (values.hook && targets.length)) throw Error('Specify only one conversation.');
   const id = values.hook ? await stopThread() : targets.length ? threadId(targets[0]) : undefined;
   const root = join(envPaths('codex-history', { suffix: '' }).data, 'exports');
-  const stats = await backup(root, { id, follow: values.follow, offline: values.render });
+  const stats = await backup(root, { id, follow: values.follow, offline: values.render, chronological: values.chronological });
   if (values.hook) {
     if (stats.failed) throw Error('Markdown export failed.');
     return;
   }
-  const file = id ? join(root, 'history', 'md', id + '.md') : join(root, 'toc.md');
+  const file = id ? join(root, 'history', values.chronological ? 'chronological' : 'md', id + '.md') : join(root, 'toc.md');
   const markdown = statSync(file, { throwIfNoEntry: false })?.isFile() ? file : null;
   console.log(JSON.stringify({ root, markdown, ...stats, duration_ms: Math.round(performance.now() - start) }));
   if (stats.failed) process.exitCode = 1;

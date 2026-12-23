@@ -109,8 +109,8 @@ async function saveDocument(path, folder, info, turns, catalog, cached) {
   return { anchors, tools };
 }
 
-export async function renderAll(db, root, stats, force, renderIds) {
-  const dir = join(root, 'history', 'md');
+export async function renderAll(db, root, stats, force, renderIds, chronological = false) {
+  const dir = join(root, 'history', chronological ? 'chronological' : 'md');
   mkdirSync(dir, { recursive: true, mode: 0o700 });
   const catalog = new Map();
   // Source availability controls synchronization only. All saved conversations
@@ -120,12 +120,19 @@ export async function renderAll(db, root, stats, force, renderIds) {
     const turnIds = new Set(db.prepare('SELECT id FROM turns WHERE thread=? ORDER BY position').all(row.id).map(t => t.id));
     const gaps = db.prepare('SELECT scope,turn_id FROM gaps WHERE thread=?').all(row.id);
     catalog.set(row.id, { ...describe(thread, turnIds.size, gaps.length, templateMd5), turnIds, gaps,
+      chronological, linkPath: (chronological && !renderIds.has(row.id) ? '../md/' : '') + row.id + '.md',
       refs: outgoing(db, row.id, thread), revision: row.revision, rendered: row.rendered });
   }
   for (const [id, info] of catalog) {
     if (renderIds && !renderIds.has(id)) continue;
     const path = join(dir, id + '.md');
     try {
+      if (chronological) {
+        // The regular Markdown cache describes only the newest-first files.
+        await saveDocument(path, join(dir, 'tools', id), info, readTurns(db, id, true), catalog);
+        stats.rendered++;
+        continue;
+      }
       let cached;
       if (!force && currentTemplate(path)) {
         const row = db.prepare('SELECT anchors FROM render_cache WHERE thread=?').get(id);
@@ -146,7 +153,7 @@ export async function renderAll(db, root, stats, force, renderIds) {
       stats.failed++;
     }
   }
-  writeToc(root, dir, catalog);
+  writeToc(root, join(root, 'history', 'md'), catalog);
 }
 
 function writeToc(root, dir, catalog) {

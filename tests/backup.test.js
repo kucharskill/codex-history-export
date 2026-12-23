@@ -377,6 +377,37 @@ test('short source and pagination loop preserve previous results', async t => {
   assert.ok(x.gaps().some(g=>g.scope==='range'));
 });
 
+test('chronological copy streams only the selected chat and preserves the regular cache', async t => {
+  const x = fixture(t);
+  x.threads.push({ ...x.thread, id: other, name: 'Parent' });
+  x.thread.forkedFromId = other;
+  x.entries[1].item = user('[origin](codex://threads/' + other + '?turnId=' + first + ')');
+  x.entries[4].item = { type: 'commandExecution', status: 'completed', exitCode: 0, command: 'echo hello' };
+  await x.run();
+  const before = x.content();
+  const cache = () => x.inspect(db => db.prepare('SELECT * FROM render_cache ORDER BY thread').all());
+  const saved = cache();
+  x.turns.push(header('third'));
+  x.entries.push({ turnId: 'third', item: user('After fork') });
+  x.thread.updatedAt++;
+  x.calls.length = 0;
+  const stats = await backup(join(x.dir, 'exports'), { id, chronological: true, server: work => work(x.call) });
+  assert.equal(stats.rendered, 1);
+  assert.equal(stats.listed, 1);
+  assert.deepEqual(x.calls.filter(c=>c.method==='thread/list').map(c=>c.includedThreadIds), [[id]]);
+  const dir = join(x.dir, 'exports/history/chronological');
+  const md = readFileSync(join(dir, id + '.md'), 'utf8');
+  assert.match(md, /Oldest turns first[\s\S]*## 1[\s\S]*Hello[\s\S]*World[\s\S]*## 2[\s\S]*Done[\s\S]*Continued from[\s\S]*## 3[\s\S]*After fork/);
+  assert.ok(md.includes('[origin](../md/' + other + '.md#turn-' + first + ')'));
+  assert.ok(md.includes('[Parent](../md/' + other + '.md)'));
+  assert.match(readFileSync(join(dir, md.match(/\]\((tools\/[^)]+)\)/)[1]), 'utf8'), /echo hello/);
+  assert.deepEqual(readdirSync(dir).sort(), [id + '.md', 'tools']);
+  assert.equal(x.content(), before);
+  assert.deepEqual(cache(), saved);
+  await x.run(x.call, id, 'never');
+  assert.match(x.content(), /Newest turns first[\s\S]*After fork[\s\S]*Continued from[\s\S]*Done/);
+});
+
 test('local quotes link to saved turns and keep comments when the source is missing', async t => {
   const x = fixture(t);
   const notes = [

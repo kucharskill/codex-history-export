@@ -182,6 +182,7 @@ test('CLI documents follow modes and rejects invalid values before opening the b
     assert.equal(help.code,0);
     assert.match(help.output,/--follow <always\|missing\|never>/);
     assert.match(help.output,/--hook .*Stop.*session_id/);
+    assert.match(help.output,/--chronological .*oldest first/);
     assert.match(help.output,/missing +Fetch .*\(default\)/);
   }
   for (const args of [['--follow'],['--follow','invalid']]) {
@@ -220,7 +221,8 @@ test('each thread can queue one request behind an active export, including its o
 
 test('UUID and Codex links select the same Markdown, ambiguous or invalid inputs fail', async t => {
   const {root,run}=fixture(t);
-  for (const args of [[id,other],[id,'--thread',id],['--thread',id,'--thread',other],
+  for (const args of [['--chronological'],[id,'--chronological','--follow','always'],
+    [id,other],[id,'--thread',id],['--thread',id,'--thread',other],
     ['codex://threads/invalid'],['https://threads/'+id],['codex://threads/'+id+'/invalid']]) {
     const result=await run(...args,'--render');
     assert.equal(result.code,1);
@@ -231,6 +233,10 @@ test('UUID and Codex links select the same Markdown, ambiguous or invalid inputs
   try {
     db.prepare('INSERT INTO threads(id,metadata) VALUES(?,?)').run(id,JSON.stringify({id,name:'Sample'}));
   } finally {db.close();}
+  const copy = await run('--chronological','codex://threads/'+id,'--render');
+  assert.equal(copy.code,0,copy.error);
+  assert.equal(JSON.parse(copy.output).markdown,join(root,'exports','history','chronological',id+'.md'));
+  assert.ok(!existsSync(join(root,'exports','history','md',id+'.md')));
   for (const args of [[id],['codex://threads/'+id.toUpperCase()],['--thread',id],
     ['codex://threads/'+id+'/turns/'+other]]) {
     const result=await run(...args,'--render');

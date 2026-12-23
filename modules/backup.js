@@ -88,7 +88,9 @@ async function synchronize(db, call, id, follow, stats, renderIds) {
   }
 }
 
-export async function backup(root, { id, follow = 'missing', offline, server = withServer } = {}) {
+export async function backup(root, { id, chronological = false, follow = chronological ? 'never' : 'missing', offline, server = withServer } = {}) {
+  if (chronological && (!id || follow !== 'never'))
+    throw Error('--chronological requires one conversation and only supports --follow never.');
   if (!['always', 'missing', 'never'].includes(follow))
     throw Error('Expected --follow always, missing or never.');
   const dir = dirname(root);
@@ -103,7 +105,7 @@ export async function backup(root, { id, follow = 'missing', offline, server = w
       } finally {
         // A server startup failure must not block recovery from the local database.
         stats.gaps = db.prepare('SELECT count(*) AS n FROM gaps').get().n;
-        await renderAll(db, root, stats, offline, renderIds);
+        await renderAll(db, root, stats, offline, renderIds, chronological);
       }
       return stats;
     } finally { db.close(); }

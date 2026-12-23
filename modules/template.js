@@ -60,7 +60,7 @@ function relative(text, catalog, anchors) {
     if (turn) anchors.push([key, turn]);
     const target = catalog.get(key);
     if (!target) return null;
-    return target.thread_id + '.md' +
+    return target.linkPath +
       (turn && target.turnIds.has(turn) ? '#' + anchor(turn) : '');
   };
   return text.replace(new RegExp('\\]\\(' + url + '\\)', 'gi'), (_, id, turn) => {
@@ -122,13 +122,14 @@ function toolDocument(title, info, turn, item) {
 
 function threadLink(id, catalog) {
   const target = catalog.get(id);
-  return target ? '[' + inline(target.title) + '](' + id + '.md)' : inline(id) + ' (unavailable)';
+  return target ? '[' + inline(target.title) + '](' + target.linkPath + ')' : inline(id) + ' (unavailable)';
 }
 
 export function* markdown(info, turns, catalog, anchors, saveTool) {
-  const { turnIds, gaps, refs, revision, rendered, ...frontmatter } = info;
+  const { turnIds, gaps, refs, revision, rendered, chronological, linkPath, ...frontmatter } = info;
   yield '---\n' + stringify(frontmatter, { lineWidth: 0 }) + '---\n\n# ' + inline(info.title) + '\n\n';
-  yield '[All conversations](../../toc.md) · Newest turns first. Messages within each turn are chronological.\n';
+  const order = chronological ? 'Oldest' : 'Newest';
+  yield '[All conversations](../../toc.md) · ' + order + ' turns first. Messages within each turn are chronological.\n';
   if (gaps.length) yield '\n> Incomplete history. Some content is missing or from an earlier backup.\n';
   if (info.forked_from_id) yield '\nForked from ' + threadLink(info.forked_from_id, catalog) + '\n';
   const related = [...refs].filter(id => id !== info.forked_from_id);
@@ -136,12 +137,10 @@ export function* markdown(info, turns, catalog, anchors, saveTool) {
 
   const parent = catalog.get(info.forked_from_id);
   const incomplete = new Set(gaps.map(g => g.turn_id));
-  let boundary = false;
+  const boundary = parent && [...turnIds].findLast(id => parent.turnIds.has(id));
+  const divider = boundary ? '\n---\n\nContinued from ' + threadLink(parent.thread_id, catalog) + '\n\n---\n' : '';
   for (const turn of turns) {
-    if (!boundary && parent?.turnIds.has(turn.id)) {
-      yield '\n---\n\nContinued from ' + threadLink(parent.thread_id, catalog) + '\n\n---\n';
-      boundary = true;
-    }
+    if (!chronological && turn.id === boundary) yield divider;
     const date = iso(turn.startedAt);
     yield '\n<a id="' + anchor(turn.id) + '"></a>\n\n## ' + turn.number +
       (date ? ' · ' + date.replace('T', ' ').replace('.000Z', ' UTC') : '') +
@@ -163,5 +162,6 @@ export function* markdown(info, turns, catalog, anchors, saveTool) {
       } else continue;
       toolList = false;
     }
+    if (chronological && turn.id === boundary) yield divider;
   }
 }

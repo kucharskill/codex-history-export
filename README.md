@@ -33,7 +33,15 @@ npx -y --prefer-online codex-history-export@latest codex://threads/aaaaaaaa-aaaa
 
 The exporter updates Markdown only for conversations included in the run. Links to other saved conversations stay in place, even if their files are missing. The index covers all saved conversations. The exporter visits each thread at most once and requests history only for non-archived threads. Without a starting conversation, all modes run a full incremental backup. Use `--help` to see all options.
 
-Append `--render` to regenerate Markdown from SQLite without starting Codex. With a UUID or link, it rebuilds only that conversation. Without a target, it rebuilds all saved conversations.
+To read one conversation from the beginning, pass its UUID or Codex link with `--chronological`.
+
+```sh
+npx -y --prefer-online codex-history-export@latest --chronological 01234567-89ab-cdef-0123-456789abcdef
+```
+
+The command updates only that conversation in SQLite and writes `exports/history/chronological/<UUID>.md` with the oldest turn first. It leaves the regular Markdown files untouched. It implies `--follow never`. Links to other conversations point to their regular exports. Run the command again to refresh the chronological copy.
+
+Append `--render` to regenerate Markdown from SQLite without starting Codex. With a UUID or link, it rebuilds only that conversation. Without a target, it rebuilds all saved conversations in the standard order.
 
 ## Export after a Codex turn
 
