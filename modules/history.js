@@ -102,6 +102,10 @@ export async function update(db, call, entry, gaps, run) {
     try {
       const { thread } = await call('thread/read', { threadId: id });
       if (thread.id !== id) throw Error('Incorrect thread ID.');
+      if (thread.archived) {
+        db.prepare('UPDATE threads SET active=0 WHERE id=?').run(id);
+        return false;
+      }
       meta = { ...entry, ...thread };
       metadataLoaded = true;
       gaps.clear(id, 'metadata');

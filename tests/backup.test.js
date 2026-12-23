@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdirSync, mkdtempSync, rmSync, readFileSync, readdirSync, unlinkSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, rmSync, readFileSync, readdirSync, unlinkSync, writeFileSync } from 'node:fs';
+import { createHash } from 'node:crypto';
 import { join } from 'node:path';
 import { parse } from 'yaml';
 import { backup } from '../modules/backup.js';
@@ -88,7 +89,8 @@ test('second run skips history, rename and move update metadata, offline render 
   x.thread.name = 'Renamed';
   x.thread.cwd = '/next';
   await x.run();
-  assert.match(x.toc(), /Renamed[^\n]*next/);
+  assert.match(x.toc(), /## \/next\n\n- \[Renamed\]/);
+  assert.doesNotMatch(x.toc(), /Łódź/);
   assert.ok(!x.calls.some(c => c.method === 'thread/items/list'));
   const md = x.content();
   assert.equal((await x.run(null)).rendered, 1);
@@ -96,8 +98,96 @@ test('second run skips history, rename and move update metadata, offline render 
   x.threads.length = 0;
   await x.run();
   assert.equal(x.content(), md);
-  assert.doesNotMatch(x.toc(), /Renamed/);
+  assert.match(x.toc(), /Renamed/);
   assert.equal(x.data().length, 2);
+});
+
+test('a saved parent stays linked and recoverable when it becomes archived', async t => {
+  const x = fixture(t);
+  x.thread.forkedFromId = other;
+  const parent = { ...x.thread, id:other, name:'Saved parent', forkedFromId:null };
+  x.threads.push(parent);
+  await x.run(x.call, id);
+  const parentFile = join(x.out, other + '.md');
+  const saved = readFileSync(parentFile, 'utf8');
+  const index = x.toc();
+  const link = '[Saved parent](' + other + '.md)';
+  assert.ok(x.content().includes(link));
+  x.calls.length = 0;
+  parent.archived = true;
+  unlinkSync(parentFile);
+  const sync = await x.run(x.call, id);
+  assert.equal(sync.skipped, 1);
+  assert.equal(sync.rendered, 1);
+  assert.equal(readFileSync(parentFile, 'utf8'), saved);
+  assert.equal(x.toc(), index);
+  assert.ok(x.content().includes(link));
+  assert.ok(!x.calls.some(c => c.archived || c.threadId === other));
+  assert.equal(x.inspect(db => db.prepare('select active from threads where id=?').get(other).active), 0);
+  x.threads.pop();
+  await x.run();
+  assert.equal(x.toc(), index);
+  unlinkSync(parentFile);
+  await x.run(null, other);
+  assert.equal(readFileSync(parentFile, 'utf8'), saved);
+  assert.equal(x.inspect(db => [...readTurns(db, other)].length), 2);
+  parent.archived = false;
+  parent.name = 'Restored parent';
+  x.threads.push(parent);
+  await x.run();
+  assert.match(x.content(), /Restored parent/);
+});
+
+test('a server outage still restores the last local Markdown and index', async t => {
+  const x = fixture(t);
+  await x.run();
+  const md = x.content(), index = x.toc();
+  unlinkSync(x.md);
+  unlinkSync(join(x.dir,'exports','toc.md'));
+  await assert.rejects(backup(join(x.dir,'exports'), {
+    server: async () => { throw Error('Server unavailable'); },
+  }), /Server unavailable/);
+  assert.equal(x.content(), md);
+  assert.equal(x.toc(), index);
+});
+
+test('build one index after following references, grouped by cwd and latest activity', async t => {
+  const x = fixture(t);
+  const third = 'eeeeeeee-eeee-eeee-eeee-eeeeeeeeeeee';
+  x.thread.forkedFromId = other;
+  x.threads.push(
+    { ...x.thread, id: other, cwd: '/next', name: 'Middle', updatedAt: 4, forkedFromId: third },
+    { ...x.thread, id: third, cwd: 'E:/Łódź', name: 'Latest', updatedAt: 7, forkedFromId: null },
+  );
+  await x.run(x.call, id);
+  const index = x.toc();
+  assert.deepEqual(index.match(/^## .+$/gm), ['## E:/Łódź', '## /next']);
+  assert.deepEqual([...index.matchAll(/history\/md\/([a-f0-9-]+)\.md/g)].map(m => m[1]), [third,id,other]);
+  unlinkSync(join(x.dir,'exports','toc.md'));
+  assert.equal((await x.run(x.call, id)).rendered, 0);
+  assert.equal(x.toc(), index);
+});
+
+test('only documents missing the current template checksum need a refresh when data is unchanged', async t => {
+  const x = fixture(t);
+  x.threads.push({ ...x.thread, id: other });
+  await x.run();
+  const source = readFileSync(new URL('../modules/template.js', import.meta.url), 'utf8');
+  const expected = createHash('md5').update(source.replace(/\r\n/g, '\n')).digest('hex');
+  const original = x.content();
+  const info = parse(original.split('---')[1]);
+  assert.equal(info.template_md5, expected);
+  assert.ok(!('renderer' in info));
+  x.calls.length = 0;
+  for (const header of ['renderer: 3', 'template_md5: ' + 'a'.repeat(32), '']) {
+    writeFileSync(x.md, original.replace(/^template_md5: .+$/m, header));
+    const result = await x.run();
+    assert.equal(result.updated, 0);
+    assert.equal(result.rendered, 1);
+    assert.equal(x.content(), original);
+  }
+  assert.equal((await x.run()).rendered, 0);
+  assert.ok(x.calls.every(c => c.method === 'thread/list'));
 });
 
 test('refresh unfinished and new turns without replaying older items', async t => {

@@ -20,9 +20,9 @@ async function synchronize(db, call, id, stats) {
     }
     // Never call thread/read on IDs absent from the non-archived listing.
     if (complete) {
-      const hide = db.prepare('UPDATE threads SET active=0 WHERE id=?');
+      const markInactive = db.prepare('UPDATE threads SET active=0 WHERE id=?');
       for (const row of db.prepare('SELECT id FROM threads WHERE active=1').all())
-        if (!listed.has(row.id)) hide.run(row.id);
+        if (!listed.has(row.id)) markInactive.run(row.id);
     }
   }
 
@@ -59,9 +59,13 @@ export async function backup(root, { id, offline, server = withServer } = {}) {
     const db = openHistory(dir);
     try {
       const stats = { listed: 0, updated: 0, rendered: 0, skipped: 0, gaps: 0, failed: 0 };
-      if (!offline) await server(call => synchronize(db, call, id, stats));
-      stats.gaps = db.prepare('SELECT count(*) AS n FROM gaps').get().n;
-      renderAll(db, root, stats, offline, id);
+      try {
+        if (!offline) await server(call => synchronize(db, call, id, stats));
+      } finally {
+        // A server startup failure must not block recovery from the local database.
+        stats.gaps = db.prepare('SELECT count(*) AS n FROM gaps').get().n;
+        renderAll(db, root, stats, offline, id);
+      }
       return stats;
     } finally { db.close(); }
   });

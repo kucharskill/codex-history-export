@@ -20,7 +20,7 @@ npx -y --prefer-online --package=./codex-history-0.2.0.tgz -- codex-history
 
 The default run lists non-archived local conversations across projects and providers, including subagents. The first run can take a long time. Run the same command again for incremental updates. Concurrent calls wait for the current process to exit before opening the history database or starting Codex. Waiting order is unspecified.
 
-- Append `--thread UUID` to start with one conversation and follow its available parents and linked conversations. Each thread is visited at most once in a run. Archived or unavailable targets are skipped.
+- Append `--thread UUID` to start with one conversation and follow its available parents and linked conversations. Each thread is visited at most once in a run. The exporter only requests history for threads on the non-archived list.
 - Append `--render` to regenerate Markdown from SQLite without starting Codex. Combine with `--thread UUID` to force a particular document to refresh. Other documents affected by a change are also refreshed.
 
 The final line on stdout reports the export folder, listed and updated threads, rendered documents, skipped references, outstanding gaps and failed exports. A missing range does not stop the rest of the backup. If `gaps` is nonzero, affected documents may be incomplete. Failed local writes and fatal errors set a nonzero exit code.
@@ -34,11 +34,15 @@ The final line on stdout reports the export folder, listed and updated threads, 
 | Linux | `$XDG_DATA_HOME/codex-history` or `~/.local/share/codex-history` |
 
 - `history.sqlite` stores conversation metadata, ordered turns, original item records and missing ranges. Keep this file when moving the backup.
-- `exports/toc.md` lists the conversations by last update with their working directories.
+- `exports/toc.md` groups conversations by working directory (`cwd`). Each run rebuilds the index after following conversation links. The most recently active directories and conversations come first.
 - `exports/history/md/<thread-id>.md` shows the newest turns first. Each turn keeps the original message order. The document links to available conversations, cited turns and successful tools using relative paths.
 - `exports/history/md/tools/<thread-id>/` contains separate Markdown files with recorded tool inputs and results. Calls with a failed or unknown outcome remain in SQLite.
 
-If upgrading from 0.1.0, keep the old JSONL files. The first online run populates a new database from Codex. It does not import, update or delete old JSONL files. Running the new version replaces the generated index and Markdown for exported conversations. A full update omits conversations no longer listed as active from the index and retains their earlier backups.
+Each conversation records the template checksum in the YAML field `template_md5`. On the next backup, a missing or outdated checksum triggers a refresh from SQLite. A new package version alone does not regenerate unchanged conversations.
+
+Once saved in SQLite, a conversation stays in the index even if it is archived, deleted or unavailable in Codex. You can still follow local links and regenerate its Markdown from the last saved copy.
+
+If upgrading from 0.1.0, keep the old JSONL files. The first online run populates a new database from Codex. It does not import, update or delete old JSONL files. Running the new version replaces the generated index and Markdown for exported conversations.
 
 ## Coverage and privacy
 

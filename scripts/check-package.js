@@ -14,7 +14,8 @@ try {
   ], options)));
   const archive = readFileSync(join(dir, pack.filename));
   const files = ['README.md', 'package.json', 'cli.js', 'modules/backup.js',
-    'modules/history.js', 'modules/store.js', 'modules/links.js', 'modules/markdown.js', 'modules/server.js'];
+    'modules/history.js', 'modules/store.js', 'modules/links.js', 'modules/markdown.js',
+    'modules/template.js', 'modules/server.js'];
   const actual = execFileSync('tar', ['-tzf', '-'], { ...options, input: archive });
   assert.deepEqual(actual.trim().split(/\r?\n/).sort(), files.map(f => 'package/' + f).sort());
   for (const file of files) {
