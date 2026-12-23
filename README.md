@@ -31,9 +31,9 @@ npx -y --prefer-online codex-history-export@latest codex://threads/aaaaaaaa-aaaa
 | `--follow always` | Check all reachable conversations for updates, including saved ones. |
 | `--follow never` | Check only the selected conversation. |
 
-Each mode keeps links to saved conversations and can restore missing Markdown from SQLite. The exporter visits each thread at most once and requests history only for non-archived threads. Without a starting conversation, all modes run a full incremental backup. Use `--help` to see all options.
+The exporter updates Markdown only for conversations included in the run. Links to other saved conversations stay in place, even if their files are missing. The index covers all saved conversations. The exporter visits each thread at most once and requests history only for non-archived threads. Without a starting conversation, all modes run a full incremental backup. Use `--help` to see all options.
 
-Append `--render` to regenerate Markdown from SQLite without starting Codex. Combine it with a UUID or link to force a particular document to refresh. Other documents affected by a change are also refreshed.
+Append `--render` to regenerate Markdown from SQLite without starting Codex. With a UUID or link, it rebuilds only that conversation. Without a target, it rebuilds all saved conversations.
 
 ## Export after a Codex turn
 
@@ -70,7 +70,7 @@ Codex History Export keeps the original `codex-history` data folder so existing 
 - `exports/history/md/<thread-id>.md` shows the newest turns first. Each turn keeps the original message order. The document links to available conversations, cited turns and successful tools using relative paths.
 - `exports/history/md/tools/<thread-id>/` contains separate Markdown files with recorded tool inputs and results. Calls with a failed or unknown outcome remain in SQLite.
 
-Each conversation records the template checksum in the YAML field `template_md5`. On the next backup, a missing or outdated checksum triggers a refresh from SQLite. A new package version alone does not regenerate unchanged conversations.
+Each conversation records the template checksum in the YAML field `template_md5`. A missing or outdated checksum triggers a refresh from SQLite the next time the backup includes that conversation. A new package version alone does not regenerate unchanged conversations.
 
 Once saved in SQLite, a conversation stays in the index even if it is archived, deleted or unavailable in Codex. You can still follow local links and regenerate its Markdown from the last saved copy.
 

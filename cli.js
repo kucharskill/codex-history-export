@@ -33,11 +33,11 @@ async function main() {
   --hook         Read a Codex Stop event from stdin. Use session_id as the only target.
                  Example: ${pkg.name} --hook --follow never
                  Success and already queued requests exit silently with code 0.
-  --follow       Control how to fetch parents and linked conversations.
+  --follow       Limit fetching and Markdown updates to the chosen scope. The index stays global.
     missing      Fetch only threads missing from SQLite. Stop at saved threads (default).
     always       Recursively check all available linked threads for updates.
-    never        Fetch only the selected conversation. Keep local links.
-  --render       Rebuild Markdown from SQLite without starting Codex.
+    never        Update only the selected conversation. Keep local links.
+  --render       Rebuild Markdown from SQLite without starting Codex. With an ID, rebuild only that file.
   -h, --help     Show this help.
   --version      Show the package version.
 One export runs at a time. One more request per thread can wait.

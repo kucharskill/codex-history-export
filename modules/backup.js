@@ -21,7 +21,7 @@ async function lookup(call, ids, listed, gaps, unavailable) {
   }
 }
 
-async function synchronize(db, call, id, follow, stats) {
+async function synchronize(db, call, id, follow, stats, renderIds) {
   const run = db.prepare('UPDATE progress SET run=run+1 RETURNING run').get().run;
   const gaps = repairs(db, run);
   const listed = new Map();
@@ -83,6 +83,7 @@ async function synchronize(db, call, id, follow, stats) {
       seen.add(target);
       if (id && follow === 'missing' && saved.get(target)) continue;
       queue.push(target);
+      renderIds?.add(target);
     }
   }
 }
@@ -95,12 +96,14 @@ export async function backup(root, { id, follow = 'missing', offline, server = w
     const db = openHistory(dir);
     try {
       const stats = { listed: 0, updated: 0, rendered: 0, skipped: 0, gaps: 0, failed: 0 };
+      // Only queued threads are in scope. A saved link can be seen but skipped.
+      const renderIds = id ? new Set([id]) : null;
       try {
-        if (!offline) await server(call => synchronize(db, call, id, follow, stats));
+        if (!offline) await server(call => synchronize(db, call, id, follow, stats, renderIds));
       } finally {
         // A server startup failure must not block recovery from the local database.
         stats.gaps = db.prepare('SELECT count(*) AS n FROM gaps').get().n;
-        await renderAll(db, root, stats, offline, id);
+        await renderAll(db, root, stats, offline, renderIds);
       }
       return stats;
     } finally { db.close(); }

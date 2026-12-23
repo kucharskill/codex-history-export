@@ -406,7 +406,7 @@ test('legacy store, scope, annotations and questionnaire rendering', async t => 
   assert.ok(!x.calls.some(c => c.method === 'thread/items/list'));
 });
 
-test('missing stops at a saved parent, restores its file and leaves deeper links for always', async t => {
+test('only always restores a saved parent and follows its deeper links', async t => {
   const x = fixture(t);
   const third = 'eeeeeeee-eeee-eeee-eeee-eeeeeeeeeeee';
   x.thread.forkedFromId = other;
@@ -414,7 +414,6 @@ test('missing stops at a saved parent, restores its file and leaves deeper links
   x.threads.push(parent, { ...x.thread, id:third, name:'Ancestor', forkedFromId:null });
   await x.run(x.call, other, 'never');
   const file = join(x.out, other + '.md');
-  const original = readFileSync(file, 'utf8');
   unlinkSync(file);
   parent.name = 'Renamed';
   for (const mode of [undefined, 'missing', 'never']) {
@@ -422,14 +421,34 @@ test('missing stops at a saved parent, restores its file and leaves deeper links
     const stats = await x.run(x.call, id, mode);
     assert.equal(stats.listed, 1);
     assert.deepEqual(x.calls.filter(c=>c.method==='thread/list').map(c=>c.includedThreadIds), [[id]]);
-    assert.equal(readFileSync(file, 'utf8'), original);
+    assert.throws(() => readFileSync(file), { code: 'ENOENT' });
+    assert.match(x.toc(), /Parent \(unavailable\)/);
     assert.ok(x.content().includes('[Parent](' + other + '.md)'));
     assert.doesNotMatch(x.toc(), /Ancestor/);
   }
   const stats = await x.run(x.call, id, 'always');
   assert.equal(stats.listed, 3);
+  assert.match(readFileSync(file, 'utf8'), /# Renamed/);
   assert.ok(x.content().includes('[Renamed](' + other + '.md)'));
   assert.match(x.toc(), /Ancestor/);
+});
+
+test('targeted runs defer incoming link updates but keep the global index current', async t => {
+  const x = fixture(t);
+  x.threads.push({ ...x.thread, id: other, name: 'Child', forkedFromId: id });
+  await x.run();
+  const file = join(x.out, other + '.md');
+  const before = readFileSync(file, 'utf8');
+  x.thread.name = 'New title';
+  x.thread.updatedAt++;
+  for (const mode of ['never', 'missing', 'always']) {
+    await x.run(x.call, id, mode);
+    assert.equal(readFileSync(file, 'utf8'), before);
+    assert.match(x.toc(), /New title/);
+    assert.match(x.toc(), /Child/);
+  }
+  await x.run(x.call, other, 'never');
+  assert.match(readFileSync(file, 'utf8'), /Forked from \[New title\]/);
 });
 
 test('never skips unsaved citations, missing follows them and a full backup ignores follow', async t => {
@@ -466,6 +485,9 @@ test('follow forks and citations once, avoid cycles and never load an archived t
   assert.ok(x.calls.every(c=>c.method==='thread/list'));
   x.threads[1].name='Changed title';
   await x.run(x.call,other);
+  assert.match(x.toc(),/Changed title/);
+  assert.doesNotMatch(x.content(),/Changed title/);
+  await x.run(x.call,other,'always');
   assert.match(x.content(),/Changed title/);
 });
 

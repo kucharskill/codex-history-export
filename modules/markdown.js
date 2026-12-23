@@ -109,7 +109,7 @@ async function saveDocument(path, folder, info, turns, catalog, cached) {
   return { anchors, tools };
 }
 
-export async function renderAll(db, root, stats, force, selected) {
+export async function renderAll(db, root, stats, force, renderIds) {
   const dir = join(root, 'history', 'md');
   mkdirSync(dir, { recursive: true, mode: 0o700 });
   const catalog = new Map();
@@ -123,14 +123,11 @@ export async function renderAll(db, root, stats, force, selected) {
       refs: outgoing(db, row.id, thread), revision: row.revision, rendered: row.rendered });
   }
   for (const [id, info] of catalog) {
+    if (renderIds && !renderIds.has(id)) continue;
     const path = join(dir, id + '.md');
     try {
-      // A targeted export defers template-only upgrades for unrelated chats.
-      const targeted = !selected || selected === id;
-      if (force && !targeted) continue;
-      const reuse = !force && (targeted ? currentTemplate(path) : existsSync(path));
       let cached;
-      if (reuse) {
+      if (!force && currentTemplate(path)) {
         const row = db.prepare('SELECT anchors FROM render_cache WHERE thread=?').get(id);
         if (row && fingerprint(info, catalog, JSON.parse(row.anchors)) === info.rendered) continue;
         if (row) cached = JSON.parse(db.prepare('SELECT tools FROM render_cache WHERE thread=?').get(id).tools);
