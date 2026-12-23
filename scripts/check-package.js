@@ -3,6 +3,7 @@ import { execFileSync } from 'node:child_process';
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
 import pkg from '../package.json' with { type: 'json' };
+import { checkArchive, packageFiles } from './package-files.mjs';
 
 const tmp = resolve('.tmp');
 mkdirSync(tmp, { recursive: true });
@@ -13,15 +14,8 @@ try {
     process.env.npm_execpath, 'pack', '--json', '--ignore-scripts', '--pack-destination', dir,
   ], options)));
   const archive = readFileSync(join(dir, pack.filename));
-  const files = ['README.md', 'package.json', 'cli.js', 'modules/backup.js',
-    'modules/history.js', 'modules/store.js', 'modules/links.js', 'modules/markdown.js',
-    'modules/template.js', 'modules/server.js'];
-  const actual = execFileSync('tar', ['-tzf', '-'], { ...options, input: archive });
-  assert.deepEqual(actual.trim().split(/\r?\n/).sort(), files.map(f => 'package/' + f).sort());
-  for (const file of files) {
-    const bytes = execFileSync('tar', ['-xOzf', '-', 'package/' + file], { input: archive });
-    assert.deepEqual(bytes, readFileSync(file));
-  }
+  const files = packageFiles();
+  assert.equal(checkArchive(process.cwd(), join(dir, pack.filename)), pack.integrity);
   writeFileSync(join(dir, 'package.json'), '{"name":"consumer","private":true}');
   const npx = (...args) => execFileSync(process.execPath, [
     join(dirname(process.env.npm_execpath), 'npx-cli.js'), '-y', '--prefer-online',

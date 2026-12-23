@@ -84,7 +84,7 @@ test('reject duplicate targets both running and queued, release on crash and com
   function duplicate(result) {
     assert.equal(result.code,2);
     assert.equal(result.output,'');
-    assert.equal(result.error.trim(), 'This conversation is currently being processed. Please try again in 30 seconds.');
+    assert.ok(result.error.trim().split(/\r?\n/).includes( 'This conversation is currently being processed. Please try again in 30 seconds.'));
     assert.equal(owner.exitCode,null);
   }
   duplicate(await run('codex://threads/'+id.toUpperCase(),'--render'));

@@ -2,29 +2,25 @@
 
 Keep an incremental SQLite backup of active local Codex conversations. Open `exports/toc.md` to browse the latest conversations first, follow links between them and inspect successful tool calls.
 
-With Node.js 22.18 or later, npm and the local package archive, check the available commands.
+With Node.js 22.18 or later, npm and Codex on PATH, run the backup from any directory.
 
 ```sh
-npx -y --prefer-online --package=./codex-history-export-0.2.0.tgz -- codex-history-export --help
+npx -y --prefer-online codex-history-export@latest
 ```
 
-The help lists the default backup, single-thread export and offline conversion. This local build is unpublished.
+The command saves conversations locally and prints a JSON summary. Open the file named in the `markdown` field to browse the index.
 
 ## Update the backup
 
-Make sure the Codex executable is on PATH. The CLI starts Codex App Server over standard input and output and reads saved history without resuming conversations or starting model turns.
-
-```sh
-npx -y --prefer-online --package=./codex-history-export-0.2.0.tgz -- codex-history-export
-```
+The CLI starts Codex App Server over standard input and output and reads saved history without resuming conversations or starting model turns.
 
 The default run lists non-archived local conversations across projects and providers, including subagents. The first run can take a long time. Run the same command again for incremental updates.
 
 To start with one conversation, append its UUID or Codex link. Both examples select the same conversation.
 
 ```sh
-codex-history-export aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa
-codex-history-export codex://threads/aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa
+npx -y --prefer-online codex-history-export@latest aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa
+npx -y --prefer-online codex-history-export@latest codex://threads/aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa
 ```
 
 `--thread UUID` also works. The exporter follows available parents and linked conversations, visiting each thread at most once per run. It only requests history for threads on the non-archived list. A repeat run still checks metadata for linked threads.
