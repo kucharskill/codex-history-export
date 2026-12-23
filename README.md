@@ -1,11 +1,11 @@
-# Codex History
+# Codex History Export
 
 Keep an incremental SQLite backup of active local Codex conversations. Open `exports/toc.md` to browse the latest conversations first, follow links between them and inspect successful tool calls.
 
 With Node.js 22.18 or later, npm and the local package archive, check the available commands.
 
 ```sh
-npx -y --prefer-online --package=./codex-history-0.2.0.tgz -- codex-history --help
+npx -y --prefer-online --package=./codex-history-export-0.2.0.tgz -- codex-history-export --help
 ```
 
 The help lists the default backup, single-thread export and offline conversion. This local build is unpublished.
@@ -15,7 +15,7 @@ The help lists the default backup, single-thread export and offline conversion. 
 Make sure the Codex executable is on PATH. The CLI starts Codex App Server over standard input and output and reads saved history without resuming conversations or starting model turns.
 
 ```sh
-npx -y --prefer-online --package=./codex-history-0.2.0.tgz -- codex-history
+npx -y --prefer-online --package=./codex-history-export-0.2.0.tgz -- codex-history-export
 ```
 
 The default run lists non-archived local conversations across projects and providers, including subagents. The first run can take a long time. Run the same command again for incremental updates.
@@ -23,8 +23,8 @@ The default run lists non-archived local conversations across projects and provi
 To start with one conversation, append its UUID or Codex link. Both examples select the same conversation.
 
 ```sh
-codex-history aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa
-codex-history codex://threads/aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa
+codex-history-export aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa
+codex-history-export codex://threads/aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa
 ```
 
 `--thread UUID` also works. The exporter follows available parents and linked conversations, visiting each thread at most once per run. It only requests history for threads on the non-archived list. A repeat run still checks metadata for linked threads.
@@ -40,6 +40,8 @@ The CLI prints a JSON object on stdout. `markdown` is the path to the selected c
 The counters report listed and updated threads, rendered documents, skipped references, outstanding gaps and failed exports. A missing range does not stop the rest of the backup. If `gaps` is nonzero, affected documents may be incomplete. Failed local writes and fatal errors set exit code `1`.
 
 ## Find your files
+
+Codex History Export keeps the original `codex-history` data folder so existing backups continue to work.
 
 | Platform | Default data folder |
 | --- | --- |

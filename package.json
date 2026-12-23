@@ -1,5 +1,5 @@
 {
-  "name": "codex-history",
+  "name": "codex-history-export",
   "version": "0.2.0",
   "private": true,
   "license": "UNLICENSED",
@@ -7,7 +7,7 @@
   "description": "Back up active Codex conversations in SQLite and browse linked Markdown offline.",
   "type": "module",
   "bin": {
-    "codex-history": "cli.js"
+    "codex-history-export": "cli.js"
   },
   "files": [
     "cli.js",

@@ -14,7 +14,7 @@ async function main() {
     help: { type: 'boolean', short: 'h' }, version: { type: 'boolean' },
     thread: { type: 'string', multiple: true }, render: { type: 'boolean' },
   } });
-  if (values.help) return console.log(`Usage: codex-history [UUID | codex://threads/UUID] [--render]
+  if (values.help) return console.log(`Usage: ${pkg.name} [UUID | codex://threads/UUID] [--render]
   No options     Back up all non-archived local conversations.
   UUID or link   Update this conversation and its linked active threads.
   --thread UUID  Alternative to a positional UUID or link.

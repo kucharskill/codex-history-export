@@ -78,7 +78,7 @@ export function renderAll(db, root, stats, force, selected) {
 }
 
 function writeToc(root, dir, catalog) {
-  const lines = ['# Codex History\n\nWorking directories and conversations are sorted by latest activity.\n'];
+  const lines = ['# Codex History Export\n\nWorking directories and conversations are sorted by latest activity.\n'];
   const latest = [...catalog.values()].sort((a,b) => (b.updated_at || '').localeCompare(a.updated_at || ''));
   for (const [cwd, threads] of Map.groupBy(latest, info => info.cwd)) {
     lines.push('\n## ' + inline(cwd || 'Unassigned') + '\n\n');

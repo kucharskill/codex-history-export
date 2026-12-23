@@ -29,14 +29,14 @@ try {
   ], { ...options, cwd: dir, env: { ...process.env, npm_config_cache: join(dir, 'cache'),
     npm_config_ignore_scripts: 'true', npm_config_audit: 'false', npm_config_fund: 'false',
     LOCALAPPDATA: dir, HOME: dir, USERPROFILE: dir, XDG_DATA_HOME: dir } });
-  assert.match(npx('--help'), /codex:\/\/threads\/UUID[\s\S]*--thread UUID[\s\S]*--render/);
+  assert.match(npx('--help'), /Usage: codex-history-export .*codex:\/\/threads\/UUID[\s\S]*--thread UUID[\s\S]*--render/);
   assert.equal(npx('--version').trim(), pkg.version);
   const result = JSON.parse(npx('--render'));
   assert.ok(result.root.startsWith(dir));
   assert.equal(result.failed, 0);
   assert.equal(result.markdown, join(result.root, 'toc.md'));
   assert.ok(Number.isInteger(result.duration_ms) && result.duration_ms >= 0);
-  assert.match(readFileSync(result.markdown, 'utf8'), /Codex History/);
+  assert.match(readFileSync(result.markdown, 'utf8'), /Codex History Export/);
   const target = JSON.parse(npx('codex://threads/aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa', '--render'));
   assert.equal(target.markdown, null);
   writeFileSync(join(tmp, pack.filename), archive);
