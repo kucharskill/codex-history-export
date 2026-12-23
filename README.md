@@ -35,7 +35,19 @@ Each mode keeps links to saved conversations and can restore missing Markdown fr
 
 Append `--render` to regenerate Markdown from SQLite without starting Codex. Combine it with a UUID or link to force a particular document to refresh. Other documents affected by a change are also refreshed.
 
-## Concurrency and results
+## Export after a Codex turn
+
+For an asynchronous Codex `Stop` command hook, use this command to update only the current conversation.
+
+```sh
+npx -y --prefer-online codex-history-export@latest --hook --follow never
+```
+
+`--hook` reads one JSON object from standard input. It requires `hook_event_name` equal to `Stop` and a UUID in `session_id`. Omit positional targets and `--thread`. Invalid input or conflicting targets exit with code `1` before any backup starts.
+
+Success and duplicate requests exit silently with code `0`. A duplicate leaves the existing export running and does not schedule another pass.
+
+## Concurrency and results outside hook mode
 
 If a command with the same explicit thread ID is waiting or running, the new command exits immediately with code `2` and a message on stderr. This also applies to `--render`. Full backups and links discovered during a run do not reserve individual IDs. Other commands wait for their turn before starting Codex or opening the history database. Waiting order is unspecified.
 

@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
 import { once } from 'node:events';
-import { mkdirSync, mkdtempSync, rmSync, readdirSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, rmSync, readdirSync } from 'node:fs';
 import { resolve, join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { setTimeout as sleep } from 'node:timers/promises';
@@ -15,12 +15,13 @@ function fixture(t) {
     : process.platform==='darwin' ? join(dir,'Library','Application Support','codex-history')
     : join(dir,'codex-history');
   const processes=[];
-  function start(args) {
+  function start(args, input) {
     const child=spawn(process.execPath,args,{
-      windowsHide:true,stdio:['ignore','pipe','pipe'],
+      windowsHide:true,stdio:[input === undefined ? 'ignore' : 'pipe','pipe','pipe'],
       env:{...process.env,HOME:dir,USERPROFILE:dir,XDG_DATA_HOME:dir,LOCALAPPDATA:dir},
     });
     processes.push(child);
+    if (input !== undefined) child.stdin.end(input);
     return child;
   }
   t.after(async()=>{
@@ -39,14 +40,43 @@ function fixture(t) {
     return owner;
   }
   async function run(...args) {
-    const child=start(['cli.js', ...args]);
+    return capture(start(['cli.js', ...args]));
+  }
+  async function hook(input, ...args) {
+    // Replace only the server transport, leaving CLI parsing, locks, traversal
+    // and disk writes intact. Never start a real Codex session in these tests.
+    const preload = `
+      import { registerHooks } from 'node:module';
+      registerHooks({load(url, context, next) {
+        if (!url.endsWith('/modules/server.js')) return next(url,context);
+        return {format:'module', shortCircuit:true, source:\`
+          export async function withServer(work) {
+            const thread={id:'${id}',name:'Synthetic',forkedFromId:'${other}',updatedAt:1};
+            await work(async (method,p)=>{
+              if (method==='thread/list') {
+                if (p.includedThreadIds?.length!==1 || p.includedThreadIds[0]!==thread.id)
+                  throw Error('Unexpected request');
+                return {data:[thread],nextCursor:null};
+              }
+              if (method==='thread/read') return {thread};
+              if (method==='thread/turns/list') return {data:[],nextCursor:null};
+              throw Error('Unexpected method');
+            });
+          }
+        \`};
+      }});
+    `;
+    return capture(start(['--disable-warning=ExperimentalWarning','--import','data:text/javascript,'+encodeURIComponent(preload),
+      'cli.js','--hook','--follow','never',...args], input));
+  }
+  async function capture(child) {
     let output='', error='';
     child.stdout.setEncoding('utf8').on('data',s=>output+=s);
     child.stderr.setEncoding('utf8').on('data',s=>error+=s);
     const [code]=await once(child,'close');
     return {code, output, error};
   }
-  return {root, start, hold, run};
+  return {root, start, hold, run, hook};
 }
 
 test('ten independent CLI processes wait and finish after an owner is killed', {timeout: 30000}, async t => {
@@ -78,12 +108,54 @@ test('ten independent CLI processes wait and finish after an owner is killed', {
 const id='aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa';
 const other='bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbbb';
 
+const stop=JSON.stringify({hook_event_name:'Stop',session_id:id.toUpperCase(),last_assistant_message:'PRIVATE_TEXT'});
+
+test('Stop reads the UUID from stdin, follows no links and emits no model context', async t=>{
+  const {root,hook}=fixture(t);
+  const result=await hook('\uFEFF'+stop+'\n');
+  assert.deepEqual(result,{code:0,output:'',error:''});
+  assert.ok(existsSync(join(root,'exports','history','md',id+'.md')));
+  const db=new DatabaseSync(join(root,'history.sqlite'),{readOnly:true});
+  try {
+    assert.deepEqual(db.prepare('SELECT id FROM threads').all().map(row=>row.id),[id]);
+    assert.equal(db.prepare('SELECT count(*) n FROM gaps').get().n,0);
+  } finally {db.close();}
+});
+
+test('invalid Stop requests fail privately before creating a backup', async t=>{
+  const {root,hook}=fixture(t);
+  for (const input of ['', 'PRIVATE_TEXT', 'null', '{}', '[]',
+    JSON.stringify({session_id:id}),stop.replace('Stop','SubagentStop'),
+    stop.replace(id.toUpperCase(),'PRIVATE_TEXT'),stop.replace(id.toUpperCase(),'codex://threads/'+id),
+    JSON.stringify({hook_event_name:'Stop',session_id:[id]}),JSON.stringify({hook_event_name:'Stop'})]) {
+    const result=await hook(input);
+    assert.equal(result.code,1);
+    assert.equal(result.output,'');
+    assert.doesNotMatch(result.error,/PRIVATE_TEXT|aaaaaaaa/i);
+  }
+  for(const args of [[other],['--thread',id],['--unknown=PRIVATE_TEXT']]) {
+    const result=await hook(stop,...args);
+    assert.equal(result.code,1);
+    assert.equal(result.output,'');
+    assert.doesNotMatch(result.error,/PRIVATE_TEXT|aaaaaaaa|bbbbbbbb/i);
+  }
+  assert.ok(!existsSync(root));
+});
+
+test('a duplicate Stop event succeeds silently instead of requesting continuation', async t=>{
+  const {root,hook,hold}=fixture(t);
+  await hold(id);
+  assert.deepEqual(await hook(stop),{code:0,output:'',error:''});
+  assert.ok(!existsSync(join(root,'history.sqlite')));
+});
+
 test('CLI documents follow modes and rejects invalid values before opening the backup', async t => {
   const {run}=fixture(t);
   for (const flag of ['--help','-h']) {
     const help=await run(flag);
     assert.equal(help.code,0);
     assert.match(help.output,/--follow <always\|missing\|never>/);
+    assert.match(help.output,/--hook .*Stop.*session_id/);
     assert.match(help.output,/missing +Fetch .*\(default\)/);
   }
   for (const args of [['--follow'],['--follow','invalid']]) {
