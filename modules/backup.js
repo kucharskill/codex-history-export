@@ -5,6 +5,22 @@ import { outgoing } from './links.js';
 import { locked, openHistory, repairs } from './store.js';
 import { renderAll } from './markdown.js';
 
+async function lookup(call, ids, listed, gaps, unavailable) {
+  try {
+    await listThreads(call, ids, listed);
+  } catch {
+    // A bad ID or an older server's batch limit must not block other threads.
+    for (const id of ids) {
+      if (listed.has(id)) continue;
+      if (ids.length > 1) await lookup(call, [id], listed, gaps, unavailable);
+      else {
+        gaps.fail(id, 'lookup', 'Lookup unavailable');
+        unavailable.add(id);
+      }
+    }
+  }
+}
+
 async function synchronize(db, call, id, stats) {
   const run = db.prepare('UPDATE progress SET run=run+1 RETURNING run').get().run;
   const gaps = repairs(db, run);
@@ -26,21 +42,33 @@ async function synchronize(db, call, id, stats) {
     }
   }
 
-  // Set iteration includes newly appended IDs and visits cycles only once.
-  const queue = new Set(id ? [id] : listed.keys());
-  for (const key of queue) {
-    if (!listed.has(key) && (id || !complete)) {
-      if (!gaps.due(key, 'lookup')) continue;
-      try { await listThreads(call, key, listed); }
-      catch { gaps.fail(key, 'lookup', 'Lookup unavailable'); continue; }
+  const queue = id ? [id] : [...listed.keys()];
+  const seen = new Set(queue);
+  for (let offset = 0; offset < queue.length;) {
+    const batch = queue.slice(offset, offset + 100);
+    offset += batch.length;
+    const unavailable = new Set();
+    if (id || !complete) {
+      const ids = batch.filter(key => {
+        if (listed.has(key)) return false;
+        if (gaps.due(key, 'lookup')) return true;
+        unavailable.add(key);
+        return false;
+      });
+      if (ids.length) await lookup(call, ids, listed, gaps, unavailable);
     }
+    for (const key of batch) if (!unavailable.has(key)) await visit(key);
+  }
+  stats.listed = listed.size;
+
+  async function visit(key) {
     const entry = listed.get(key);
+    gaps.clear(key, 'lookup');
     if (!entry) {
       if (id) db.prepare('UPDATE threads SET active=0 WHERE id=?').run(key);
       stats.skipped++;
-      continue;
+      return;
     }
-    gaps.clear(key, 'lookup');
     try {
       if (await update(db, call, entry, gaps, run)) stats.updated++;
     } catch (e) {
@@ -48,9 +76,12 @@ async function synchronize(db, call, id, stats) {
       gaps.fail(key, 'metadata', 'Could not refresh thread');
     }
     const row = db.prepare('SELECT metadata FROM threads WHERE id=?').get(key);
-    for (const target of outgoing(db, key, row ? JSON.parse(row.metadata) : entry)) queue.add(target);
+    for (const target of outgoing(db, key, row ? JSON.parse(row.metadata) : entry)) {
+      if (seen.has(target)) continue;
+      seen.add(target);
+      queue.push(target);
+    }
   }
-  stats.listed = listed.size;
 }
 
 export async function backup(root, { id, offline, server = withServer } = {}) {
@@ -64,7 +95,7 @@ export async function backup(root, { id, offline, server = withServer } = {}) {
       } finally {
         // A server startup failure must not block recovery from the local database.
         stats.gaps = db.prepare('SELECT count(*) AS n FROM gaps').get().n;
-        renderAll(db, root, stats, offline, id);
+        await renderAll(db, root, stats, offline, id);
       }
       return stats;
     } finally { db.close(); }

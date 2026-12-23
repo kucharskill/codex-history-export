@@ -1,7 +1,5 @@
 import { stringify } from 'yaml';
-import { mkdirSync } from 'node:fs';
 import { createHash } from 'node:crypto';
-import { join } from 'node:path';
 import { validId, url, references } from './links.js';
 
 const iso = seconds => seconds == null ? null : new Date(seconds * 1000).toISOString();
@@ -51,10 +49,12 @@ function userPart(part) {
 
 function anchor(id) { return 'turn-' + encodeURIComponent(id); }
 
-function relative(text, catalog) {
+function relative(text, catalog, anchors) {
   // Process destinations first, then auto-links and bare Codex links.
   const path = (id, turn) => {
-    const target = catalog.get(id.toLowerCase());
+    const key = id.toLowerCase();
+    if (turn) anchors.push([key, turn]);
+    const target = catalog.get(key);
     if (!target) return null;
     return target.thread_id + '.md' +
       (turn && target.turnIds.has(turn) ? '#' + anchor(turn) : '');
@@ -97,11 +97,14 @@ function block(value) {
 
 const hash = text => createHash('sha256').update(text).digest('hex');
 
-function toolLink(dir, info, turn, item, position, changedFile) {
+function toolLink(info, turn, item, position, saveTool) {
   const title = inline([item.server, item.tool || item.type].filter(Boolean).join('.'));
   const name = hash(JSON.stringify([turn.id, item.id ?? position, position])).slice(0, 32) + '.md';
-  const folder = join(dir, 'tools', info.thread_id);
-  mkdirSync(folder, { recursive: true, mode: 0o700 });
+  saveTool(name, turn.number, item, () => toolDocument(title, info, turn, item));
+  return '- [' + title + '](tools/' + info.thread_id + '/' + name + ')\n';
+}
+
+function toolDocument(title, info, turn, item) {
   const back = '../../' + info.thread_id + '.md#' + anchor(turn.id);
   const lines = ['# ' + title + '\n\n[Return to turn ' + turn.number + '](' + back + ')\n'];
   if (item.type === 'commandExecution') {
@@ -110,8 +113,7 @@ function toolLink(dir, info, turn, item, position, changedFile) {
   } else if (['mcpToolCall','dynamicToolCall'].includes(item.type)) {
     lines.push('\n## Arguments\n\n', block(item.arguments), '\n## Result\n\n', block(item.result ?? item.contentItems));
   } else lines.push('\n', block(item));
-  changedFile(join(folder, name), lines);
-  return '- [' + title + '](tools/' + info.thread_id + '/' + name + ')\n';
+  return lines.join('');
 }
 
 function threadLink(id, catalog) {
@@ -119,7 +121,7 @@ function threadLink(id, catalog) {
   return target ? '[' + inline(target.title) + '](' + id + '.md)' : inline(id) + ' (unavailable)';
 }
 
-export function* markdown(dir, info, turns, catalog, changedFile) {
+export function* markdown(info, turns, catalog, anchors, saveTool) {
   const { turnIds, gaps, refs, revision, rendered, ...frontmatter } = info;
   yield '---\n' + stringify(frontmatter, { lineWidth: 0 }) + '---\n\n# ' + inline(info.title) + '\n\n';
   yield '[All conversations](../../toc.md) · Newest turns first. Messages within each turn are chronological.\n';
@@ -145,14 +147,14 @@ export function* markdown(dir, info, turns, catalog, changedFile) {
     for (const [index, item] of turn.items.entries()) {
       if (item.type === 'userMessage') {
         const body = item.content.map(userPart).join('\n\n').trim();
-        yield '\n### User\n\n' + relative(body, catalog) + '\n';
+        yield '\n### User\n\n' + relative(body, catalog, anchors) + '\n';
       } else if (item.type === 'agentMessage' && item.phase !== 'commentary') {
         const body = item.text.replace(/:codex-annotation\{index="(\d+)"[^}]*\}/g, '**$1.**');
-        yield '\n### Codex\n\n' + relative(body.trim(), catalog) + '\n';
+        yield '\n### Codex\n\n' + relative(body.trim(), catalog, anchors) + '\n';
       } else if (successful(item)) {
         if (!toolList) yield '\n### Tools\n\n';
         toolList = true;
-        yield toolLink(dir, info, turn, item, index, changedFile);
+        yield toolLink(info, turn, item, index, saveTool);
         continue;
       } else continue;
       toolList = false;

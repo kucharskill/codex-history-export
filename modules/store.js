@@ -59,6 +59,9 @@ export function openHistory(dir) {
         PRIMARY KEY(thread,id)
       );
       CREATE INDEX IF NOT EXISTS chronology ON turns(thread,position);
+      CREATE TABLE IF NOT EXISTS render_cache(
+        thread TEXT PRIMARY KEY REFERENCES threads(id), anchors TEXT NOT NULL, tools TEXT NOT NULL
+      );
       CREATE TABLE IF NOT EXISTS items(
         thread TEXT, turn TEXT, position INTEGER, id TEXT, type TEXT, entry TEXT NOT NULL,
         PRIMARY KEY(thread,turn,position), FOREIGN KEY(thread,turn) REFERENCES turns(thread,id)

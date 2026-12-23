@@ -18,12 +18,12 @@ async function* pages(call, method, params) {
   } while (cursor);
 }
 
-export async function listThreads(call, id, result) {
+export async function listThreads(call, ids, result) {
   const params = { archived: false, sourceKinds, modelProviders: [], sortKey: 'created_at' };
-  if (id) params.includedThreadIds = [id];
+  if (ids) params.includedThreadIds = ids;
   for await (const page of pages(call, 'thread/list', params)) {
     for (const thread of page) {
-      if (!validId(thread.id) || (id && thread.id !== id)) throw Error('Unexpected thread ID.');
+      if (!validId(thread.id) || (ids && !ids.includes(thread.id))) throw Error('Unexpected thread ID.');
       if (!thread.archived && !thread.ephemeral) result.set(thread.id, thread);
     }
   }
@@ -34,7 +34,7 @@ function stamp(t) {
     t.historyMode, t.preview, t.section]);
 }
 
-async function headers(call, threadId, result, recentOnly) {
+async function headers(call, threadId, result, recentOnly, checkpoint) {
   const seen = new Set();
   for await (const page of pages(call, 'thread/turns/list', {
     threadId, itemsView: 'notLoaded', sortDirection: 'desc',
@@ -43,6 +43,7 @@ async function headers(call, threadId, result, recentOnly) {
       if (!header.id || seen.has(header.id)) throw Error('Invalid or duplicate turn ID.');
       seen.add(header.id);
       result.push(header);
+      if (checkpoint(header)) return true;
     }
     if (recentOnly) break;
   }
@@ -87,6 +88,7 @@ export async function update(db, call, entry, gaps, run) {
   const id = entry.id;
   const old = db.prepare('SELECT * FROM threads WHERE id=?').get(id);
   const pending = db.prepare('SELECT * FROM gaps WHERE thread=?').all(id);
+  const gapsByTurn = new Map(pending.filter(g => g.scope === 'items').map(g => [g.turn_id, g]));
   const changed = !old || !old.active || old.stamp !== stamp(entry) || entry.status?.type === 'active'
     || old.checked <= (entry.updatedAt + 1) * 1000;
   const due = pending.filter(g => g.next_run <= run);
@@ -114,9 +116,20 @@ export async function update(db, call, entry, gaps, run) {
       meta ??= entry;
     }
     const newest = [];
+    let prefix = [];
     partial = !gaps.due(id, 'headers');
     try {
-      await headers(call, id, newest, partial);
+      // Reuse only a known prefix. A failed header scan or an unfinished
+      // older turn must never be hidden by a more recent matching turn.
+      const repair = due.some(g => g.scope === 'headers' || g.scope === 'range');
+      const unfinished = current.findIndex(h => h.status === 'inProgress');
+      const overlap = await headers(call, id, newest, partial, h => {
+        const row = existing.get(h.id);
+        return !partial && !repair && h.status === 'completed' && row?.item_count > 0 &&
+          (unfinished < 0 || row.position < unfinished) &&
+          !gapsByTurn.has(h.id) && row.header === JSON.stringify(h);
+      });
+      if (overlap) prefix = current.slice(0, existing.get(newest.at(-1).id).position);
       if (!partial) gaps.clear(id, 'headers');
     } catch {
       // Older pages can be inaccessible while the newest turns remain readable.
@@ -126,18 +139,17 @@ export async function update(db, call, entry, gaps, run) {
     if (partial) {
       const recent = new Set(newest.map(h => h.id));
       current = current.filter(h => !recent.has(h.id)).concat(newest.reverse());
-    } else current = newest.reverse();
+    } else current = prefix.concat(newest.reverse());
   }
   const previous = old && JSON.parse(old.metadata);
   const wanted = new Map();
   const missing = new Set(existing.keys());
   const last = [...existing.keys()].at(-1);
-  const gapsByTurn = new Map(pending.filter(g => g.scope === 'items').map(g => [g.turn_id, g]));
   for (const h of current) {
     missing.delete(h.id);
     const prior = existing.get(h.id);
     const gap = gapsByTurn.get(h.id);
-    const newActivity = h.id === last && previous?.updatedAt !== meta.updatedAt;
+    const newActivity = h.id === last && (previous?.updatedAt !== meta.updatedAt || current.at(-1)?.id !== last);
     const needsRefresh = !prior || h.status === 'inProgress' || prior.header !== JSON.stringify(h);
     if (newActivity || (gap ? gap.next_run <= run : needsRefresh))
       wanted.set(h.id, { h, prior });
@@ -145,7 +157,11 @@ export async function update(db, call, entry, gaps, run) {
   if (missing.size) {
     const lost = [...missing];
     gaps.fail(id, 'range', 'Source omitted saved turns', '', lost[0], lost.at(-1));
-  } else if (!partial && refresh) gaps.clear(id, 'range');
+    // Keep reverted turns in their original positions ahead of any new branch.
+    const refreshed = new Map(current.map(h => [h.id, h]));
+    current = [...existing.values()].map(row => refreshed.get(row.id) ?? JSON.parse(row.header))
+      .concat(current.filter(h => !existing.has(h.id)));
+  } else if (!partial && refresh && gaps.due(id, 'range')) gaps.clear(id, 'range');
 
   const legacy = meta.historyMode === 'legacy';
   const bulk = !legacy && !partial && !existing.size && wanted.size && await firstImport(db, call, id, wanted);

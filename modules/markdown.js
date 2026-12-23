@@ -1,8 +1,9 @@
 import { openSync, closeSync, readSync, readFileSync, writeFileSync, renameSync, unlinkSync, fsyncSync,
-  existsSync, mkdirSync } from 'node:fs';
+  existsSync, mkdirSync, readdirSync } from 'node:fs';
+import { readFile } from 'node:fs/promises';
 import { randomUUID, createHash } from 'node:crypto';
 import { join } from 'node:path';
-import { readTurns } from './store.js';
+import { readTurns, transaction } from './store.js';
 import { outgoing } from './links.js';
 import { describe, inline, markdown } from './template.js';
 
@@ -47,7 +48,68 @@ function changedFile(path, lines) {
   atomic(path, [content]);
 }
 
-export function renderAll(db, root, stats, force, selected) {
+function fingerprint(info, catalog, anchors) {
+  const parent = catalog.get(info.forked_from_id);
+  const shared = parent && [...info.turnIds].findLast(id => parent.turnIds.has(id));
+  return hash(JSON.stringify([info.revision, info.gaps, shared,
+    [...info.refs].map(key => [key, catalog.get(key)?.title]),
+    anchors.map(([key, turn]) => catalog.get(key)?.turnIds.has(turn) ?? false)]));
+}
+
+// Old exports have no tool fingerprints. Check their files once in bounded
+// batches. On subsequent edits only new or changed calls need formatting.
+async function saveDocument(path, folder, info, turns, catalog, cached) {
+  const anchors = [], tools = {}, pending = [];
+  let names;
+  function saveTool(name, number, item, format) {
+    if (!names) {
+      mkdirSync(folder, { recursive: true, mode: 0o700 });
+      names = new Set(readdirSync(folder));
+    }
+    const signature = hash(JSON.stringify([number, item]));
+    tools[name] = signature;
+    if (names.has(name) && cached?.[name] === signature) return;
+    pending.push({ name, content: format() });
+  }
+  async function flush() {
+    const batch = pending.splice(0);
+    const results = await Promise.allSettled(batch.map(async ({ name, content }) => {
+      const file = join(folder, name);
+      if (names.has(name)) {
+        try { if (await readFile(file, 'utf8') === content) return; }
+        catch (e) { if (e.code !== 'ENOENT') throw e; }
+      }
+      atomic(file, [content]);
+    }));
+    const failed = results.find(r => r.status === 'rejected');
+    if (failed) throw failed.reason;
+  }
+  const temp = path + '.' + randomUUID() + '.tmp';
+  const fd = openSync(temp, 'wx', 0o600);
+  try {
+    try {
+      let buffer = '';
+      for (const line of markdown(info, turns, catalog, anchors, saveTool)) {
+        buffer += line;
+        if (buffer.length >= 65536) {
+          writeFileSync(fd, buffer);
+          buffer = '';
+        }
+        if (pending.length >= 64) await flush();
+      }
+      if (pending.length) await flush();
+      writeFileSync(fd, buffer);
+      fsyncSync(fd);
+    } finally { closeSync(fd); }
+    renameSync(temp, path);
+  } catch (e) {
+    unlinkSync(temp);
+    throw e;
+  }
+  return { anchors, tools };
+}
+
+export async function renderAll(db, root, stats, force, selected) {
   const dir = join(root, 'history', 'md');
   mkdirSync(dir, { recursive: true, mode: 0o700 });
   const catalog = new Map();
@@ -55,19 +117,29 @@ export function renderAll(db, root, stats, force, selected) {
   // remain available to the index, relative links and offline regeneration.
   for (const row of db.prepare('SELECT * FROM threads ORDER BY id').all()) {
     const thread = JSON.parse(row.metadata);
-    const turnIds = new Set(db.prepare('SELECT id FROM turns WHERE thread=?').all(row.id).map(t => t.id));
+    const turnIds = new Set(db.prepare('SELECT id FROM turns WHERE thread=? ORDER BY position').all(row.id).map(t => t.id));
     const gaps = db.prepare('SELECT scope,turn_id FROM gaps WHERE thread=?').all(row.id);
     catalog.set(row.id, { ...describe(thread, turnIds.size, gaps.length, templateMd5), turnIds, gaps,
       refs: outgoing(db, row.id, thread), revision: row.revision, rendered: row.rendered });
   }
   for (const [id, info] of catalog) {
     const path = join(dir, id + '.md');
-    const fingerprint = hash(JSON.stringify([info.revision, info.gaps,
-      [...info.refs].map(key => [key, catalog.get(key)?.title, catalog.get(key)?.turn_count])]));
     try {
-      if (!(force && (!selected || selected === id)) && fingerprint === info.rendered && currentTemplate(path)) continue;
-      atomic(path, markdown(dir, info, readTurns(db, id), catalog, changedFile));
-      db.prepare('UPDATE threads SET rendered=? WHERE id=?').run(fingerprint, id);
+      const reuse = !(force && (!selected || selected === id)) && currentTemplate(path);
+      let cached;
+      if (reuse) {
+        const row = db.prepare('SELECT anchors FROM render_cache WHERE thread=?').get(id);
+        if (row && fingerprint(info, catalog, JSON.parse(row.anchors)) === info.rendered) continue;
+        if (row) cached = JSON.parse(db.prepare('SELECT tools FROM render_cache WHERE thread=?').get(id).tools);
+      }
+      // Failed or interrupted writes must not leave a trusted stale manifest.
+      db.prepare('DELETE FROM render_cache WHERE thread=?').run(id);
+      const { anchors, tools } = await saveDocument(path, join(dir, 'tools', id), info, readTurns(db, id), catalog, cached);
+      transaction(db, () => {
+        db.prepare('INSERT OR REPLACE INTO render_cache VALUES(?,?,?)')
+          .run(id, JSON.stringify(anchors), JSON.stringify(tools));
+        db.prepare('UPDATE threads SET rendered=? WHERE id=?').run(fingerprint(info, catalog, anchors), id);
+      });
       stats.rendered++;
     } catch (e) {
       console.error(id + ' Markdown export failed (' + (e.code || e.name) + ').');

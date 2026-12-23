@@ -203,6 +203,100 @@ test('refresh unfinished and new turns without replaying older items', async t =
   assert.ok(x.calls.filter(c => c.method === 'thread/items/list').every(c => c.turnId && c.turnId !== first));
 });
 
+test('a known completed turn stops header paging and preserves older turns in order', async t => {
+  const x = fixture(t);
+  await x.run();
+  x.turns.push(header('third'));
+  x.entries.push({turnId:'third', item:text('Newest')});
+  x.thread.updatedAt++;
+  x.calls.length=0;
+  const run=await x.run(async (method,p) => {
+    if (method !== 'thread/turns/list') return x.call(method,p);
+    x.calls.push({method,...p});
+    return {data:x.turns.slice(1).reverse(), nextCursor:'older'};
+  });
+  assert.equal(run.gaps,0);
+  assert.equal(x.calls.filter(c=>c.method==='thread/turns/list').length,1);
+  assert.deepEqual(x.data().map(h=>h.id),[first,'second','third']);
+  assert.deepEqual([...new Set(x.calls.filter(c=>c.method==='thread/items/list').map(c=>c.turnId))],['third','second']);
+});
+
+test('an unfinished older turn prevents an early stop at a newer completed turn', async t => {
+  const x=fixture(t);
+  x.turns[0].status='inProgress';
+  await x.run();
+  x.turns[0].status='completed';
+  x.calls.length=0;
+  await x.run();
+  assert.equal(x.data()[0].status,'completed');
+  assert.ok(x.calls.some(c=>c.method==='thread/turns/list' && c.cursor));
+});
+
+test('pagination stops on the first overlapping page even when new turns span pages', async t => {
+  const x = fixture(t);
+  await x.run();
+  for (const key of ['third','fourth','fifth']) {
+    x.turns.push(header(key));
+    x.entries.push({turnId:key,item:text(key)});
+  }
+  x.thread.updatedAt++;
+  x.calls.length=0;
+  assert.equal((await x.run()).gaps,0);
+  assert.deepEqual(x.calls.filter(c=>c.method==='thread/turns/list').map(c=>c.cursor),[undefined,'1','2','3']);
+  assert.deepEqual(x.data().map(h=>h.id),[first,'second','third','fourth','fifth']);
+});
+
+test('a removed tail stays in the backup when a replacement turn arrives', async t => {
+  const x=fixture(t);
+  await x.run();
+  x.turns.pop();
+  x.turns.push(header('replacement'));
+  x.entries.push({turnId:'replacement',item:text('Replacement')});
+  x.thread.updatedAt++;
+  await x.run();
+  assert.deepEqual(x.data().map(h=>[h.id,h.number]),[[first,1],['second',2],['replacement',3]]);
+  assert.match(x.content(),/Replacement[\s\S]*Done[\s\S]*World/);
+  assert.equal(x.gaps()[0].scope,'range');
+});
+
+test('a cited turn appearing refreshes a link, unrelated new turns do not', async t => {
+  const x=fixture(t);
+  const cited='eeeeeeee-eeee-eeee-eeee-eeeeeeeeeeee';
+  x.threads.push({...x.thread,id:other});
+  x.entries[0].item=user('[there](codex://threads/'+other+'?turnId='+cited+')');
+  await x.run();
+  assert.ok(x.content().includes('[there]('+other+'.md)'));
+  const append=async key=>{
+    x.threads[1].updatedAt++;
+    x.turns.push(header(key));
+    x.entries.push({turnId:key,item:text('New reply')});
+    return x.run();
+  };
+  assert.equal((await append('uncited')).rendered,1);
+  assert.equal((await append(cited)).rendered,2);
+  assert.ok(x.content().includes('[there]('+other+'.md#turn-'+cited+')'));
+  assert.equal((await append('later')).rendered,1);
+});
+
+test('batched lookups isolate unavailable IDs and process the remaining pages', async t => {
+  const x=fixture(t);
+  const ids=Array.from({length:102},(_,i)=>i.toString(16).padStart(8,'0')+'-aaaa-aaaa-aaaa-aaaaaaaaaaaa');
+  x.entries[0].item=user(ids.map(k=>'codex://threads/'+k).join(' '));
+  x.threads.push({...x.thread,id:ids[0]}, {...x.thread,id:ids[1]}, {...x.thread,id:ids[101]});
+  const batches=[];
+  const stats=await x.run(async(m,p)=>{
+    if(m==='thread/list') {
+      batches.push(p.includedThreadIds.length);
+      if(p.includedThreadIds.includes(ids[100])) throw Error('Unavailable');
+    }
+    return x.call(m,p);
+  },id);
+  assert.deepEqual(batches,[1,100,100,2,1,1]);
+  assert.equal(stats.listed,4);
+  assert.equal(stats.gaps,1);
+  assert.equal(x.gaps()[0].thread,ids[100]);
+});
+
 test('failed range backs off while new history advances, repair is selective', async t => {
   const x = fixture(t);
   const broken = async (m,p) => {
@@ -291,7 +385,7 @@ test('follow forks and citations once, avoid cycles and never load an archived t
   const result=await x.run(x.call,id);
   assert.equal(result.updated,2);
   assert.equal(result.skipped,1);
-  assert.equal(x.calls.filter(c=>c.method==='thread/list').length,3);
+  assert.deepEqual(x.calls.filter(c=>c.method==='thread/list').map(c=>c.includedThreadIds),[[id],[other,archived]]);
   assert.ok(!x.calls.some(c=>c.archived||c.threadId===archived));
   assert.ok(x.content().includes('[there]('+other+'.md#turn-'+first+')'));
   assert.ok(x.content().includes('Continued from [Origin]('+other+'.md)'));
@@ -300,7 +394,7 @@ test('follow forks and citations once, avoid cycles and never load an archived t
   const repeat=await x.run(x.call,other);
   assert.equal(repeat.updated,0);
   assert.equal(repeat.rendered,0);
-  assert.equal(x.calls.length,3);
+  assert.equal(x.calls.length,2);
   assert.ok(x.calls.every(c=>c.method==='thread/list'));
   x.threads[1].name='Changed title';
   await x.run(x.call,other);
@@ -329,6 +423,20 @@ test('successful tools link to separate Markdown, failed and ambiguous outcomes 
   assert.doesNotMatch(x.content(),/echo hello/);
   assert.match(readFileSync(join(x.out,links[0][1]),'utf8'),/echo hello[\s\S]*good/);
   assert.match(readFileSync(join(x.out,links[1][1]),'utf8'),/"x": 1/);
+  const manifest=()=>x.inspect(db=>JSON.parse(db.prepare('SELECT tools FROM render_cache WHERE thread=?').get(id).tools));
+  const before=manifest();
+  assert.equal(Object.keys(before).length,2);
+  cmd.aggregatedOutput='changed output';
+  x.thread.updatedAt++;
+  assert.equal((await x.run()).rendered,1);
+  const after=manifest();
+  assert.equal(Object.keys(before).filter(k=>before[k]!==after[k]).length,1);
+  assert.match(readFileSync(join(x.out,links[0][1]),'utf8'),/changed output/);
+  unlinkSync(join(x.out,links[1][1]));
+  x.thread.name='New title';
+  await x.run();
+  assert.match(readFileSync(join(x.out,links[1][1]),'utf8'),/"x": 1/);
+  assert.deepEqual(manifest(),after);
   unlinkSync(join(x.out,links[0][1]));
   await x.run(null);
   assert.equal(x.data()[1].items.length,7);
