@@ -1,13 +1,26 @@
 import { spawn } from 'node:child_process';
-import { createInterface } from 'node:readline';
 import pkg from '../package.json' with { type: 'json' };
+
+// Only LF ends a JSON record. U+2028 and U+2029 can occur inside strings.
+export function readServerLines(stream, onLine) {
+  let partial = '';
+  stream.setEncoding('utf8');
+  stream.on('data', chunk => {
+    let start = 0;
+    for (let end = chunk.indexOf('\n'); end !== -1; end = chunk.indexOf('\n', start)) {
+      onLine(partial + chunk.slice(start, end));
+      partial = '';
+      start = end + 1;
+    }
+    partial += chunk.slice(start);
+  });
+}
 
 // Only one request at a time. Never log server messages or conversation contents.
 export async function withServer(work, executable = 'codex') {
   const child = spawn(executable, ['app-server', '--stdio'], {
     windowsHide: true, stdio: ['pipe', 'pipe', 'ignore'],
   });
-  const lines = createInterface({ input: child.stdout, crlfDelay: Infinity });
   let sequence = 0, pending, failure;
   function fail(error) {
     failure ??= error;
@@ -20,7 +33,7 @@ export async function withServer(work, executable = 'codex') {
     fail(new Error('Codex App Server stopped.'));
     resolve();
   }));
-  lines.on('line', line => {
+  readServerLines(child.stdout, line => {
     let msg;
     try { msg = JSON.parse(line); }
     catch { return fail(new Error('Invalid App Server response.')); }
