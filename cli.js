@@ -31,7 +31,7 @@ async function main() {
   if (values.help) return console.log(`Usage: ${pkg.name} [UUID | codex://threads/UUID] [--follow <always|missing|never>] [--render]
   --chronological  Export one UUID or link oldest first to history/chronological. Implies --follow never.
   --last N|all   Export active conversations one by one, most recently updated first.
-                 Use --follow never to export only the selected conversations. Prints a JSON array.
+                 Use --follow never to export only the selected conversations. Prints one JSON line per export.
   No target      Back up all non-archived local conversations regardless of --follow.
   UUID or link   Update the selected conversation.
   --thread UUID  Alternative to a positional UUID or link.
@@ -60,23 +60,19 @@ Outside hook mode: JSON with the Markdown path and statistics. Exit 2 if the thr
     const limit = arg === 'all' ? Infinity : Number(arg);
     // Finish pagination before exporting so updates cannot shift the selection.
     const ids = await locked(dirname(root), () => withServer(call => recentIds(call, limit)));
-    const results = [];
     for (const id of ids) {
       try {
-        results.push({ id, ...await exportOne(root, id, values) });
+        await exportOne(root, id, values);
       } catch (error) {
-        const duplicate = error instanceof DuplicateThreadError;
-        results.push({ id, failed: 1, error: duplicate ? error.message : 'Export failed.' });
-        if (!duplicate || !process.exitCode) process.exitCode = duplicate ? 2 : 1;
+        reportError(error);
       }
     }
-    return console.log(JSON.stringify(results));
+    return;
   }
   if (values.chronological && values.hook) throw Error('Cannot combine --chronological and --hook.');
   if (targets.length > 1 || (values.hook && targets.length)) throw Error('Specify only one conversation.');
   const id = values.hook ? await stopThread() : targets.length ? threadId(targets[0]) : undefined;
-  const result = await exportOne(root, id, values);
-  if (!values.hook) console.log(JSON.stringify(result));
+  await exportOne(root, id, values);
 }
 
 async function exportOne(root, id, values) {
@@ -89,7 +85,12 @@ async function exportOne(root, id, values) {
   const file = id ? join(root, 'history', values.chronological ? 'chronological' : 'md', id + '.md') : join(root, 'toc.md');
   const markdown = statSync(file, { throwIfNoEntry: false })?.isFile() ? file : null;
   if (stats.failed) process.exitCode = 1;
-  return { root, markdown, ...stats, duration_ms: Math.round(performance.now() - start) };
+  console.log(JSON.stringify({ root, markdown, ...stats, duration_ms: Math.round(performance.now() - start) }));
+}
+
+function reportError(error) {
+  console.error(error instanceof SyntaxError ? 'Invalid backup data.' : error.message);
+  if (process.exitCode !== 1) process.exitCode = error instanceof DuplicateThreadError ? 2 : 1;
 }
 
 try { await main(); }
@@ -102,7 +103,6 @@ catch (e) {
       process.exitCode = 1;
     }
   } else {
-    console.error(e instanceof SyntaxError ? 'Invalid backup data.' : e.message);
-    process.exitCode = e instanceof DuplicateThreadError ? 2 : 1;
+    reportError(e);
   }
 }

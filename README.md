@@ -22,7 +22,7 @@ Use `--last` to export conversations one at a time, starting with the most recen
 npx -y --prefer-online codex-history-export@latest --last 100 --follow never
 ```
 
-Use `--last 1` for the latest conversation or `--last all` for every active conversation. The count applies to starting conversations. The default `--follow missing` can also export linked conversations. Each export releases its lock before the next one starts. The command prints a JSON array with each ID, Markdown path and statistics or an error. An empty selection returns `[]`. Use `--last` without a thread ID, `--hook` or `--render`.
+Use `--last 1` for the latest conversation or `--last all` for every active conversation. The count applies to starting conversations. The default `--follow missing` can also export linked conversations. Each export releases its lock and prints its usual JSON result on a separate line before the next export starts. An empty selection prints nothing. Use `--last` without a thread ID, `--hook` or `--render`.
 
 To start with one conversation, append its UUID or Codex link. Both examples select the same conversation.
 

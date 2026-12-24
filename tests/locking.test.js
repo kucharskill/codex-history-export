@@ -65,6 +65,7 @@ function fixture(t) {
                     return {data:[latest],nextCursor:'second'};
                   }
                   if (p.includedThreadIds[0]===latest.id) thread=latest;
+                  else if (!process.stdout.bytesWritten) throw Error('First result was not written before the next export');
                 }
                 if (p.includedThreadIds?.length!==1 || p.includedThreadIds[0]!==thread.id)
                   throw Error('Unexpected request');
@@ -96,14 +97,16 @@ test('--last selects recent chats and runs the normal incremental CLI once per I
   const run=async value=>{
     const result=await synthetic('', '--last', value, '--follow', 'never');
     assert.equal(result.code,0,result.error);
-    return JSON.parse(result.output);
+    return result.output.trimEnd().split('\n').map(line=>JSON.parse(line));
   };
   const one=await run('1');
-  assert.deepEqual(one.map(r=>r.id),[other]);
+  assert.equal(one.length,1);
+  assert.ok(!('id' in one[0]));
   assert.equal(one[0].markdown,join(root,'exports','history','md',other+'.md'));
   assert.ok(!existsSync(join(root,'exports','history','md',id+'.md')));
   const all=await run('all');
-  assert.deepEqual(all.map(r=>[r.id,r.rendered]),[[other,0],[id,1]]);
+  assert.deepEqual(all.map(r=>r.markdown),[one[0].markdown,join(root,'exports','history','md',id+'.md')]);
+  assert.deepEqual(all.map(r=>r.rendered),[0,1]);
   assert.deepEqual((await run('100')).map(r=>r.updated),[0,0]);
 });
 
