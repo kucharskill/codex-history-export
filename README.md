@@ -16,6 +16,14 @@ The CLI starts Codex App Server over standard input and output and reads saved h
 
 The default run lists non-archived local conversations across projects and providers, including subagents. The first run can take a long time. Run the same command again for incremental updates.
 
+Use `--last` to export conversations one at a time, starting with the most recently updated. The following command limits the export to the latest 100 conversations.
+
+```sh
+npx -y --prefer-online codex-history-export@latest --last 100 --follow never
+```
+
+Use `--last 1` for the latest conversation or `--last all` for every active conversation. The count applies to starting conversations. The default `--follow missing` can also export linked conversations. Each export releases its lock before the next one starts. The command prints a JSON array with each ID, Markdown path and statistics or an error. An empty selection returns `[]`. Use `--last` without a thread ID, `--hook` or `--render`.
+
 To start with one conversation, append its UUID or Codex link. Both examples select the same conversation.
 
 ```sh

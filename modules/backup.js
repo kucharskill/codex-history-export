@@ -88,11 +88,16 @@ async function synchronize(db, call, id, follow, stats, renderIds) {
   }
 }
 
-export async function backup(root, { id, chronological = false, follow = chronological ? 'never' : 'missing', offline, server = withServer } = {}) {
-  if (chronological && (!id || follow !== 'never'))
-    throw Error('--chronological requires one conversation and only supports --follow never.');
+export function followMode({ chronological, follow = chronological ? 'never' : 'missing' }) {
+  if (chronological && follow !== 'never') throw Error('--chronological only supports --follow never.');
   if (!['always', 'missing', 'never'].includes(follow))
     throw Error('Expected --follow always, missing or never.');
+  return follow;
+}
+
+export async function backup(root, { id, chronological = false, follow, offline, server = withServer } = {}) {
+  if (chronological && !id) throw Error('--chronological requires a conversation.');
+  follow = followMode({ chronological, follow });
   const dir = dirname(root);
   return locked(dir, async () => {
     const db = openHistory(dir);

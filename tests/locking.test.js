@@ -43,6 +43,9 @@ function fixture(t) {
     return capture(start(['cli.js', ...args]));
   }
   async function hook(input, ...args) {
+    return synthetic(input, '--hook', '--follow', 'never', ...args);
+  }
+  async function synthetic(input, ...args) {
     // Replace only the server transport, leaving CLI parsing, locks, traversal
     // and disk writes intact. Never start a real Codex session in these tests.
     const preload = `
@@ -51,9 +54,18 @@ function fixture(t) {
         if (!url.endsWith('/modules/server.js')) return next(url,context);
         return {format:'module', shortCircuit:true, source:\`
           export async function withServer(work) {
-            const thread={id:'${id}',name:'Synthetic',forkedFromId:'${other}',updatedAt:1};
-            await work(async (method,p)=>{
+            let thread={id:'${id}',name:'Synthetic',forkedFromId:'${other}',updatedAt:1};
+            return await work(async (method,p)=>{
               if (method==='thread/list') {
+                if (process.argv.includes('--last')) {
+                  const latest={id:'${other}',name:'Latest',updatedAt:2};
+                  if (!p.includedThreadIds) {
+                    if (p.sortKey!=='updated_at'||p.sortDirection!=='desc'||p.archived!==false) throw Error('Order');
+                    if (p.cursor) return {data:[latest,thread],nextCursor:null};
+                    return {data:[latest],nextCursor:'second'};
+                  }
+                  if (p.includedThreadIds[0]===latest.id) thread=latest;
+                }
                 if (p.includedThreadIds?.length!==1 || p.includedThreadIds[0]!==thread.id)
                   throw Error('Unexpected request');
                 return {data:[thread],nextCursor:null};
@@ -67,7 +79,7 @@ function fixture(t) {
       }});
     `;
     return capture(start(['--disable-warning=ExperimentalWarning','--import','data:text/javascript,'+encodeURIComponent(preload),
-      'cli.js','--hook','--follow','never',...args], input));
+      'cli.js',...args], input));
   }
   async function capture(child) {
     let output='', error='';
@@ -76,8 +88,35 @@ function fixture(t) {
     const [code]=await once(child,'close');
     return {code, output, error};
   }
-  return {root, start, hold, run, hook};
+  return {root, start, hold, run, hook, synthetic};
 }
+
+test('--last selects recent chats and runs the normal incremental CLI once per ID', async t => {
+  const {root,synthetic}=fixture(t);
+  const run=async value=>{
+    const result=await synthetic('', '--last', value, '--follow', 'never');
+    assert.equal(result.code,0,result.error);
+    return JSON.parse(result.output);
+  };
+  const one=await run('1');
+  assert.deepEqual(one.map(r=>r.id),[other]);
+  assert.equal(one[0].markdown,join(root,'exports','history','md',other+'.md'));
+  assert.ok(!existsSync(join(root,'exports','history','md',id+'.md')));
+  const all=await run('all');
+  assert.deepEqual(all.map(r=>[r.id,r.rendered]),[[other,0],[id,1]]);
+  assert.deepEqual((await run('100')).map(r=>r.updated),[0,0]);
+});
+
+test('--last rejects invalid and conflicting inputs before opening a backup', async t => {
+  const {root,synthetic}=fixture(t);
+  for (const args of [[],['0'],['-1'],['1.5'],['9007199254740992'],['1',id],['all','--hook'],
+    ['1','--render'],['1','--follow','bad'],['1','--last','all']]) {
+    const result=await synthetic('', '--last', ...args);
+    assert.equal(result.code,1);
+    assert.equal(result.output,'');
+  }
+  assert.ok(!existsSync(join(root,'history.sqlite')));
+});
 
 test('ten independent CLI processes wait and finish after an owner is killed', {timeout: 30000}, async t => {
   const {root, start, hold}=fixture(t);

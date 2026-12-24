@@ -18,15 +18,29 @@ async function* pages(call, method, params) {
   } while (cursor);
 }
 
-export async function listThreads(call, ids, result) {
+async function* activeThreads(call, ids, recent) {
   const params = { archived: false, sourceKinds, modelProviders: [], sortKey: 'created_at' };
   if (ids) params.includedThreadIds = ids;
+  if (recent) Object.assign(params, { sortKey: 'updated_at', sortDirection: 'desc', limit: Math.min(100, recent) });
   for await (const page of pages(call, 'thread/list', params)) {
     for (const thread of page) {
       if (!validId(thread.id) || (ids && !ids.includes(thread.id))) throw Error('Unexpected thread ID.');
-      if (!thread.archived && !thread.ephemeral) result.set(thread.id, thread);
+      if (!thread.archived && !thread.ephemeral) yield thread;
     }
   }
+}
+
+export async function listThreads(call, ids, result) {
+  for await (const thread of activeThreads(call, ids)) result.set(thread.id, thread);
+}
+
+export async function recentIds(call, limit) {
+  const ids = new Set();
+  for await (const thread of activeThreads(call, undefined, limit)) {
+    ids.add(thread.id.toLowerCase());
+    if (ids.size === limit) break;
+  }
+  return [...ids];
 }
 
 function stamp(t) {

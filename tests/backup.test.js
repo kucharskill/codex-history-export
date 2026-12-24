@@ -5,6 +5,7 @@ import { createHash } from 'node:crypto';
 import { join } from 'node:path';
 import { parse } from 'yaml';
 import { backup } from '../modules/backup.js';
+import { recentIds } from '../modules/history.js';
 import { openHistory, readTurns } from '../modules/store.js';
 
 const id = 'aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa';
@@ -14,6 +15,19 @@ const first = 'dddddddd-dddd-dddd-dddd-dddddddddddd';
 const text = (value, phase = 'final_answer') => ({ type: 'agentMessage', text: value, phase });
 const user = value => ({ type: 'userMessage', content: [{ type: 'text', text: value }] });
 const header = (id, status = 'completed') => ({ id, status, items: [], itemsView: 'notLoaded' });
+
+test('recent selection filters before counting and stops without fetching an extra page', async () => {
+  const ids = Array.from({length:101},(_,i)=>id.slice(0,-4)+String(i).padStart(4,'0'));
+  const call = async (method,p) => {
+    assert.equal(method,'thread/list');
+    assert.equal(p.limit,100);
+    if (!p.cursor) return {data:ids.slice(0,100).map(id=>({id})),nextCursor:'more'};
+    assert.equal(p.cursor,'more');
+    return {data:[{id:other,ephemeral:true},{id:archived,archived:true},{id:ids[0]},{id:ids[100]}],nextCursor:'unused'};
+  };
+  assert.deepEqual(await recentIds(call,101),ids);
+  assert.deepEqual(await recentIds(async()=>({data:[],nextCursor:null}),Infinity),[]);
+});
 
 function fixture(t) {
   mkdirSync('.tmp', { recursive: true });

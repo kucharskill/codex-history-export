@@ -1,12 +1,14 @@
 #!/usr/bin/env node
-import { join } from 'node:path';
+import { dirname, join } from 'node:path';
 import { statSync } from 'node:fs';
 import { parseArgs } from 'node:util';
 import envPaths from 'env-paths';
 import pkg from './package.json' with { type: 'json' };
-import { backup } from './modules/backup.js';
+import { backup, followMode } from './modules/backup.js';
 import { threadId, validId } from './modules/links.js';
-import { DuplicateThreadError } from './modules/store.js';
+import { DuplicateThreadError, locked } from './modules/store.js';
+import { recentIds } from './modules/history.js';
+import { withServer } from './modules/server.js';
 
 async function stopThread() {
   if (process.stdin.isTTY) throw Error('Expected piped input.');
@@ -20,14 +22,16 @@ async function stopThread() {
 }
 
 async function main() {
-  const start = performance.now();
   const { values, positionals } = parseArgs({ allowPositionals: true, options: {
     help: { type: 'boolean', short: 'h' }, version: { type: 'boolean' },
     thread: { type: 'string', multiple: true }, render: { type: 'boolean' },
+    last: { type: 'string', multiple: true },
     follow: { type: 'string' }, hook: { type: 'boolean' }, chronological: { type: 'boolean' },
   } });
   if (values.help) return console.log(`Usage: ${pkg.name} [UUID | codex://threads/UUID] [--follow <always|missing|never>] [--render]
   --chronological  Export one UUID or link oldest first to history/chronological. Implies --follow never.
+  --last N|all   Export active conversations one by one, most recently updated first.
+                 Use --follow never to export only the selected conversations. Prints a JSON array.
   No target      Back up all non-archived local conversations regardless of --follow.
   UUID or link   Update the selected conversation.
   --thread UUID  Alternative to a positional UUID or link.
@@ -45,10 +49,38 @@ One export runs at a time. One more request per thread can wait.
 Outside hook mode: JSON with the Markdown path and statistics. Exit 2 if the thread already has a waiting request.`);
   if (values.version) return console.log(pkg.version);
   const targets = [...positionals, ...(values.thread ?? [])];
+  const root = join(envPaths('codex-history', { suffix: '' }).data, 'exports');
+  if (values.last) {
+    if (values.last.length !== 1 || targets.length || values.hook || values.render)
+      throw Error('Use --last once without a conversation, --hook or --render.');
+    const [arg] = values.last;
+    if (arg !== 'all' && (!/^[1-9]\d*$/.test(arg) || !Number.isSafeInteger(Number(arg))))
+      throw Error('Expected --last followed by a positive integer or all.');
+    followMode(values);
+    const limit = arg === 'all' ? Infinity : Number(arg);
+    // Finish pagination before exporting so updates cannot shift the selection.
+    const ids = await locked(dirname(root), () => withServer(call => recentIds(call, limit)));
+    const results = [];
+    for (const id of ids) {
+      try {
+        results.push({ id, ...await exportOne(root, id, values) });
+      } catch (error) {
+        const duplicate = error instanceof DuplicateThreadError;
+        results.push({ id, failed: 1, error: duplicate ? error.message : 'Export failed.' });
+        if (!duplicate || !process.exitCode) process.exitCode = duplicate ? 2 : 1;
+      }
+    }
+    return console.log(JSON.stringify(results));
+  }
   if (values.chronological && values.hook) throw Error('Cannot combine --chronological and --hook.');
   if (targets.length > 1 || (values.hook && targets.length)) throw Error('Specify only one conversation.');
   const id = values.hook ? await stopThread() : targets.length ? threadId(targets[0]) : undefined;
-  const root = join(envPaths('codex-history', { suffix: '' }).data, 'exports');
+  const result = await exportOne(root, id, values);
+  if (!values.hook) console.log(JSON.stringify(result));
+}
+
+async function exportOne(root, id, values) {
+  const start = performance.now();
   const stats = await backup(root, { id, follow: values.follow, offline: values.render, chronological: values.chronological });
   if (values.hook) {
     if (stats.failed) throw Error('Markdown export failed.');
@@ -56,8 +88,8 @@ Outside hook mode: JSON with the Markdown path and statistics. Exit 2 if the thr
   }
   const file = id ? join(root, 'history', values.chronological ? 'chronological' : 'md', id + '.md') : join(root, 'toc.md');
   const markdown = statSync(file, { throwIfNoEntry: false })?.isFile() ? file : null;
-  console.log(JSON.stringify({ root, markdown, ...stats, duration_ms: Math.round(performance.now() - start) }));
   if (stats.failed) process.exitCode = 1;
+  return { root, markdown, ...stats, duration_ms: Math.round(performance.now() - start) };
 }
 
 try { await main(); }
