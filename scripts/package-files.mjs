@@ -11,6 +11,7 @@ export function packageFiles() {
     "README.md",
     "cli.js",
     "modules/backup.js",
+    "modules/discovery.js",
     "modules/history.js",
     "modules/links.js",
     "modules/markdown.js",

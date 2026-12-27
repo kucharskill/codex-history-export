@@ -1,4 +1,5 @@
 import { spawn } from 'node:child_process';
+import { candidates, remember } from './discovery.js';
 import pkg from '../package.json' with { type: 'json' };
 
 // Only LF ends a JSON record. U+2028 and U+2029 can occur inside strings.
@@ -17,7 +18,26 @@ export function readServerLines(stream, onLine) {
 }
 
 // Only one request at a time. Never log server messages or conversation contents.
-export async function withServer(work, executable = 'codex') {
+export async function withServer(work, executable) {
+  if (executable) return connect(executable, work);
+  let failure;
+  for await (const path of candidates()) {
+    let ready = false;
+    try {
+      return await connect(path, async call => {
+        ready = true;
+        await remember(path);
+        return work(call);
+      });
+    } catch (error) {
+      if (ready) throw error; // Never replay an export.
+      failure = error;
+    }
+  }
+  throw failure ?? Error('Cannot find Codex. Install Codex CLI or add it to PATH.');
+}
+
+async function connect(executable, work) {
   const child = spawn(executable, ['app-server', '--stdio'], {
     windowsHide: true, stdio: ['pipe', 'pipe', 'ignore'],
   });

@@ -2,13 +2,15 @@
 
 Keep an incremental SQLite backup of active local Codex conversations. Open `exports/toc.md` to browse the latest conversations first, follow links between them and inspect successful tool calls.
 
-With Node.js 22.18 or later, npm and Codex on PATH, run the backup from any directory.
+With Node.js 22.18 or later, npm and Codex installed, run the backup from any directory.
 
 ```sh
 npx -y --prefer-online codex-history-export@latest
 ```
 
 The command saves conversations locally and prints a JSON summary. Open the file named in the `markdown` field to browse the index.
+
+The exporter looks for Codex on `PATH` first, then checks running Codex processes, the last working path, registered Windows installations, versioned WindowsApps folders and common installation directories. It stores only the last working executable path in `codex-history-export/discovery.json` under the process's temporary directory. Clearing that file leaves your backup intact.
 
 ## Update the backup
 
