@@ -2,7 +2,7 @@ import { execFile } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
 import { lstat, mkdir, readFile, readdir, rename, unlink, writeFile } from 'node:fs/promises';
 import { homedir, tmpdir, userInfo } from 'node:os';
-import { basename, delimiter, dirname, isAbsolute, join, normalize } from 'node:path';
+import { basename, delimiter, dirname, isAbsolute, join, normalize, sep } from 'node:path';
 import { promisify } from 'node:util';
 import which from 'which';
 
@@ -39,24 +39,35 @@ export async function remember(executable, dir = cacheDir()) {
   }
 }
 
-async function running() {
+async function powershellPaths(query) {
+  const shell = join(process.env.SystemRoot, 'System32/WindowsPowerShell/v1.0/powershell.exe');
+  const { stdout } = await promisify(execFile)(shell, ['-NoProfile', '-NonInteractive', '-Command',
+    '[Console]::OutputEncoding=[Text.Encoding]::UTF8; ' + query],
+  { windowsHide: true, timeout: 5000 });
+  return stdout.split(/\r?\n/).filter(isAbsolute);
+}
+
+export async function running(platform = process.platform, query = powershellPaths) {
+  if (platform === 'win32') {
+    // Avoid systeminformation's persistent PowerShell pool under Bun.
+    const paths = await query('(Get-Process -Name codex -ErrorAction SilentlyContinue).Path');
+    const roots = [process.env.ProgramFiles, process.env.ProgramW6432, homedir()].filter(Boolean);
+    return paths.filter(path => roots.some(root =>
+      normalize(path).toLowerCase().startsWith(normalize(root).toLowerCase() + sep)))
+      .flatMap(path => processFiles(path, 'codex.exe', platform));
+  }
   const { default: si } = await import('systeminformation');
   const { list } = await si.processes();
   const username = userInfo().username;
   return list.flatMap(p => {
     if (!p.path || !/^codex(?:\.exe)?$/i.test(basename(p.name))) return [];
-    if (p.user !== username) {
-      // Windows process listings may omit the owner. Ignore other users' directories.
-      const roots = [process.env.ProgramFiles, process.env.ProgramW6432, homedir()].filter(Boolean);
-      if (!windows || p.user || !roots.some(root =>
-        normalize(p.path).toLowerCase().startsWith(normalize(root).toLowerCase() + '\\'))) return [];
-    }
-    return processFiles(p.path, p.name, process.platform);
+    if (p.user !== username) return [];
+    return processFiles(p.path, p.name, platform);
   });
 }
 
 export function processFiles(path, name, platform) {
-  // systeminformation reports a file on Windows and a directory on Unix.
+  // Get-Process reports a file, systeminformation on Unix can report a directory.
   if (platform === 'win32') {
     if (/[\\/]app[\\/]codex\.exe$/i.test(path)) return [join(dirname(path), 'resources', 'codex.exe')];
     return [path];
@@ -68,11 +79,8 @@ export function processFiles(path, name, platform) {
 
 async function registered() {
   if (!windows) return [];
-  const shell = join(process.env.SystemRoot, 'System32/WindowsPowerShell/v1.0/powershell.exe');
-  const { stdout } = await promisify(execFile)(shell, ['-NoProfile', '-NonInteractive', '-Command',
-    '[Console]::OutputEncoding=[Text.Encoding]::UTF8; (Get-AppxPackage -Name OpenAI.Codex).InstallLocation'],
-  { windowsHide: true, timeout: 5000 });
-  return stdout.trim().split(/\r?\n/).filter(isAbsolute).map(root => join(root, 'app/resources', binary));
+  const paths = await powershellPaths('(Get-AppxPackage -Name OpenAI.Codex).InstallLocation');
+  return paths.map(root => join(root, 'app/resources', binary));
 }
 
 export function packages(names) {

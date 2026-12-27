@@ -2,7 +2,18 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync, unlinkSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
-import { candidates, packages, processFiles, remember } from '../modules/discovery.js';
+import { homedir } from 'node:os';
+import { candidates, packages, processFiles, remember, running } from '../modules/discovery.js';
+
+test('Windows uses a single targeted process query and ignores unrelated directories', async () => {
+  const queries = [];
+  const files = await running('win32', async query => {
+    queries.push(query);
+    return [join(homedir(), 'app', 'Codex.exe'), join(homedir() + '-other', 'codex.exe')];
+  });
+  assert.deepEqual(queries, ['(Get-Process -Name codex -ErrorAction SilentlyContinue).Path']);
+  assert.deepEqual(files, [join(homedir(), 'app', 'resources', 'codex.exe')]);
+});
 
 test('process lookup distinguishes Desktop from its CLI and accepts Unix directory paths', () => {
   assert.deepEqual(processFiles('/Applications/Codex.app/Contents/MacOS', 'Codex', 'darwin'),
